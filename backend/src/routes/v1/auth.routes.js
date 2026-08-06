@@ -17,6 +17,9 @@ router.post(
 
     const user = await prisma.user.findFirst({
       where: { email, deletedAt: null, status: "active" },
+      include: {
+        userRoles: { include: { role: true } },
+      },
     });
 
     if (!user) {
@@ -33,6 +36,7 @@ router.post(
       data: { lastLoginAt: new Date() },
     });
 
+    const roles = user.userRoles.map((ur) => ur.role.code);
     const token = signAccessToken(user);
     res.json({
       success: true,
@@ -43,6 +47,7 @@ router.post(
         fullName: user.fullName,
         companyId: user.companyId,
         isCompanyAdmin: user.isCompanyAdmin,
+        roles,
       },
     });
   })

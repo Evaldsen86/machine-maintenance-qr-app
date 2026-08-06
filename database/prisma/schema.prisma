@@ -128,6 +128,14 @@ enum CustomerStatus {
   inactive
 }
 
+enum EmailOutboxStatus {
+  pending
+  processing
+  sent
+  failed
+  cancelled
+}
+
 model Company {
   id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name             String
@@ -169,6 +177,8 @@ model Company {
   payrollExportLines PayrollExportLine[]
   invoices          Invoice[]
   invoiceTimeLines  InvoiceTimeLine[]
+  notificationSettings CompanyNotificationSetting[]
+  emailOutbox       EmailOutbox[]
 
   @@index([status])
   @@index([deletedAt])
@@ -203,6 +213,7 @@ model User {
   timeEntriesRejected TimeEntry[] @relation("TimeEntryRejectedBy")
   payrollExports    PayrollExport[]
   invoicesCreated   Invoice[]   @relation("InvoiceCreatedBy")
+  emailOutbox       EmailOutbox[] @relation("EmailOutboxRecipientUser")
 
   @@unique([companyId, email])
   @@index([companyId, status])
@@ -825,5 +836,58 @@ model InvoiceTimeLine {
   @@index([companyId, timeEntryId])
   @@index([companyId, deletedAt])
   @@map("invoice_time_lines")
+}
+
+// --- Email notifications (generic per notification type; recipients in JSON) ---
+
+model CompanyNotificationSetting {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId          String   @map("company_id") @db.Uuid
+  /// Stable type key, e.g. time_entry_submitted — string so new types need no migration
+  notificationType   String   @map("notification_type")
+  enabled            Boolean  @default(false)
+  /// { userIds: string[], roleCodes: string[], externalEmails: string[] }
+  recipientConfig    Json     @default("{}") @map("recipient_config")
+  /// Optional future reminder windows, e.g. { daysBefore: [1, 3, 7] }
+  reminderConfig     Json?    @map("reminder_config")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  company            Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, notificationType])
+  @@index([companyId])
+  @@map("company_notification_settings")
+}
+
+model EmailOutbox {
+  id                 String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId          String            @map("company_id") @db.Uuid
+  notificationType   String            @map("notification_type")
+  entityType         String            @map("entity_type")
+  entityId           String?           @map("entity_id") @db.Uuid
+  recipientEmail     String            @map("recipient_email")
+  recipientUserId    String?           @map("recipient_user_id") @db.Uuid
+  subject            String
+  bodyText           String            @map("body_text")
+  bodyHtml           String?           @map("body_html")
+  templateData       Json?             @map("template_data")
+  status             EmailOutboxStatus @default(pending)
+  scheduledAt        DateTime          @default(now()) @map("scheduled_at")
+  attemptCount       Int               @default(0) @map("attempt_count")
+  maxAttempts        Int               @default(3) @map("max_attempts")
+  lastError          String?           @map("last_error")
+  providerMessageId  String?           @map("provider_message_id")
+  idempotencyKey     String            @unique @map("idempotency_key")
+  sentAt             DateTime?         @map("sent_at")
+  createdAt          DateTime          @default(now()) @map("created_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
+
+  company            Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  recipientUser      User?             @relation("EmailOutboxRecipientUser", fields: [recipientUserId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, status, scheduledAt])
+  @@index([companyId, notificationType, entityId])
+  @@map("email_outbox")
 }
 

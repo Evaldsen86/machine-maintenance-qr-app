@@ -3,6 +3,11 @@ import { User, UserRole } from '@/types';
 import { mockUsers } from '@/data/mockData';
 import { toast } from "@/components/ui/use-toast";
 import { useNavigate } from 'react-router-dom';
+import {
+  apiRequest,
+  isApiConfigured,
+  setAccessToken,
+} from '@/lib/apiClient';
 
 interface AuthContextType {
   user: User | null;
@@ -69,6 +74,56 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (email: string, password: string): Promise<boolean> => {
     try {
+      if (isApiConfigured()) {
+        try {
+          const result = await apiRequest<{
+            success: boolean;
+            token: string;
+            user: {
+              id: string;
+              email: string;
+              fullName: string;
+              isCompanyAdmin: boolean;
+              roles?: string[];
+            };
+          }>("/auth/login", {
+            method: "POST",
+            body: { email, password },
+            auth: false,
+          });
+
+          const roles = result.user.roles || [];
+          const primaryRole: UserRole =
+            result.user.isCompanyAdmin || roles.includes("admin")
+              ? "admin"
+              : roles.includes("leader")
+                ? "leader"
+                : roles.includes("technician")
+                  ? "technician"
+                  : "viewer";
+
+          const apiUser: User = {
+            id: result.user.id,
+            name: result.user.fullName,
+            email: result.user.email,
+            role: primaryRole,
+            profileImage: null,
+          };
+
+          setAccessToken(result.token);
+          setUser(apiUser);
+          setIsAuthenticated(true);
+          localStorage.setItem("user", JSON.stringify(apiUser));
+          toast({
+            title: "Logget ind",
+            description: `Velkommen, ${apiUser.name}!`,
+          });
+          return true;
+        } catch {
+          // Fall through to mock login for local UI demos without seeded users
+        }
+      }
+
       await new Promise(resolve => setTimeout(resolve, 800));
       
       if (email === 'mje@transport.gl' && password === 'Salikme010623!') {
@@ -79,6 +134,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           email: 'mje@transport.gl',
           profileImage: null
         };
+        setAccessToken(null);
         setUser(adminUser);
         setIsAuthenticated(true);
         localStorage.setItem('user', JSON.stringify(adminUser));
@@ -92,6 +148,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const foundUser = getUserByEmailAndPassword(email, password);
       
       if (foundUser) {
+        setAccessToken(null);
         setUser(foundUser);
         setIsAuthenticated(true);
         localStorage.setItem('user', JSON.stringify(foundUser));
@@ -123,6 +180,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsAuthenticated(false);
     setIsPublicAccess(false);
     localStorage.removeItem('user');
+    setAccessToken(null);
     toast({
       title: "Logget ud",
       description: "Du er nu logget ud af systemet.",

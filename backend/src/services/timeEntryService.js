@@ -1,6 +1,7 @@
 const { prisma } = require("../lib/prisma");
 const { ApiError } = require("../utils/apiError");
 const { recordAuditLog } = require("./auditLogService");
+const { notifyTimeEntrySubmitted } = require("../email/notificationService");
 const {
   isAdmin,
   isLeader,
@@ -282,6 +283,11 @@ const submitTimeEntry = async (auth, id, req) => {
 
     return row;
   });
+
+  // Only notify on transition into submitted (not duplicate submit calls).
+  if (fromStatus !== "submitted") {
+    await notifyTimeEntrySubmitted(updated, auth, req);
+  }
 
   return updated;
 };

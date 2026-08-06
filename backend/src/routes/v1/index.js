@@ -7,6 +7,9 @@ const machineRoutes = require("./machines.routes");
 const qrCodesRoutes = require("./qrCodes.routes");
 const timeEntriesRoutes = require("./timeEntries.routes");
 const taskRoutes = require("./tasks.routes");
+const notificationSettingsRoutes = require("./notificationSettings.routes");
+const emailOutboxRoutes = require("./emailOutbox.routes");
+const internalJobsRoutes = require("./internalJobs.routes");
 
 const router = express.Router();
 
@@ -22,6 +25,8 @@ router.use("/machines", machineRoutes);
 router.use("/qr-codes", qrCodesRoutes);
 router.use("/time-entries", timeEntriesRoutes);
 router.use("/tasks", taskRoutes);
+router.use("/notification-settings", notificationSettingsRoutes);
+router.use("/email-outbox", emailOutboxRoutes);
+router.use("/internal/jobs", internalJobsRoutes);
 
 module.exports = router;
-

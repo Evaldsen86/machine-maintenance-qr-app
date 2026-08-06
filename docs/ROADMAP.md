@@ -13,6 +13,7 @@ This roadmap tracks planned capabilities for self-hosted Maskiina.gl. Items are 
 | `docs/DATABASE_SCHEMA.md` | Current and planned PostgreSQL schema |
 | `docs/AUDIT_REPORT.md` | Current prototype gaps |
 | `docs/REMINDERS_DESIGN.md` | Automatic maintenance & lubrication reminders (design) |
+| `docs/EMAIL_NOTIFICATIONS.md` | Email foundation + `time_entry_submitted` pilot |
 | `docs/TIME_REGISTRATION_PRODUCTION_DESIGN.md` | Production time registration design |
 | `docs/TIME_REGISTRATION_MIGRATION_PLAN.md` | localStorage → PostgreSQL cutover plan |
 
@@ -52,7 +53,9 @@ This roadmap tracks planned capabilities for self-hosted Maskiina.gl. Items are 
 ## Phase C — Automatic maintenance & lubrication reminders
 
 **Design:** `docs/REMINDERS_DESIGN.md`  
-**Status:** 📋 Planned — **do not implement until Phase A machine/maintenance data lives in PostgreSQL**
+**Email foundation (pilot):** `docs/EMAIL_NOTIFICATIONS.md` — `time_entry_submitted` implemented with configurable recipients; not a substitute for Phase C maintenance reminders.
+
+**Status:** 📋 Planned for maintenance reminders — **do not implement Phase C until Phase A machine/maintenance data lives in PostgreSQL**. Email pilot for time approval may proceed independently.
 
 ### Current status
 

@@ -56,6 +56,7 @@ import {
 } from "@/components/ui/toggle-group";
 import { Separator } from "@/components/ui/separator";
 import { equipmentTranslations } from '@/utils/equipmentTranslations';
+import TimeEntryNotificationSettings from '@/components/settings/TimeEntryNotificationSettings';
 
 const Settings = () => {
   const { user, canManageUsers } = useAuth();
@@ -374,6 +375,8 @@ const Settings = () => {
               </CardHeader>
               <CardContent>
                 <div className="space-y-4">
+                  <TimeEntryNotificationSettings />
+
                   <div className="grid gap-4">
                     <div className="flex items-center justify-between border-b pb-4">
                       <div>
