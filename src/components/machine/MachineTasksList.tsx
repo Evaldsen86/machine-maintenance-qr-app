@@ -120,8 +120,8 @@ const MachineTasksList: React.FC<MachineTasksListProps> = ({ machine, onTaskUpda
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex flex-wrap items-center gap-2">
             <Truck className="h-5 w-5" />
             Opgaver for {machine.name}
             <Badge variant="secondary" className="ml-2">

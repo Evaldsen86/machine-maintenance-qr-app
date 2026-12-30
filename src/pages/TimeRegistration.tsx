@@ -33,7 +33,7 @@ const TimeRegistration: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
-      <main className="flex-1 page-container py-8">
+      <main className="flex-1 w-full min-w-0 page-container py-8">
         <div className="mb-8">
           <h1 className="text-3xl font-bold tracking-tight">Tidsregistrering</h1>
           <p className="text-muted-foreground mt-1">

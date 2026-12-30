@@ -65,6 +65,7 @@ const MachineCard: React.FC<MachineCardProps> = ({ machine, onEdit }) => {
         <img 
           src={machine.equipment?.[0]?.images?.[0] || machine.images?.[0] || '/placeholder.svg'} 
           alt={machine.name} 
+          onError={(e) => { if (!e.currentTarget.src.endsWith('/placeholder.svg')) e.currentTarget.src = '/placeholder.svg'; }}
           className="w-full h-full object-cover transition-transform duration-500 hover:scale-110"
         />
         {machine.status === 'maintenance' && (

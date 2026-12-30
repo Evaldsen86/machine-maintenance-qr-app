@@ -199,7 +199,7 @@ const Dashboard = () => {
             </div>
           </div>
           
-          <div className="grid gap-6">
+          <div className="grid grid-cols-1 gap-6">
             <Card className="overflow-hidden">
               <div className="md:hidden">
                 <img 
@@ -412,7 +412,7 @@ const Dashboard = () => {
       )}
 
       <Dialog open={showAddMachineDialog} onOpenChange={setShowAddMachineDialog}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto [&>div]:min-h-0">
           <MachineAddForm
             onSave={handleAddMachine}
             onCancel={() => setShowAddMachineDialog(false)}
