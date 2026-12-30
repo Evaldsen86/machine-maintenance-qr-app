@@ -7,8 +7,7 @@ const RUN_DB_TESTS =
 
 describe("Phase 6A Prisma API (integration)", () => {
   if (!RUN_DB_TESTS) {
-    test("skipped (set RUN_PHASE6A_DB_TESTS=true and configure DATABASE_URL/JWT_SECRET)", () => {
-      expect(true).toBe(true);
+    test.skip("skipped (set RUN_PHASE6A_DB_TESTS=true and configure DATABASE_URL/JWT_SECRET)", () => {
     });
     return;
   }
@@ -63,7 +62,7 @@ describe("Phase 6A Prisma API (integration)", () => {
       .send({
         name: "Test Machine",
         model: "Test Model",
-        serialNumber: "TEST-PRISMA-1",
+        serialNumber: "TEST-PRISMA-" + Date.now(),
         specifications: { engine: "V8" },
         status: "active",
       });

@@ -36,7 +36,15 @@ const ManualEntryView: React.FC<ManualEntryViewProps> = ({ onScan, machines }) =
       console.log("Searching for machine with code:", cleanCode, "Total machines:", machines.length);
       
       // Search for machine by ID (case-insensitive), QR code, or name
-      const foundMachine = machines.find((machine: Machine) => {
+      // Exact matches win over partial name matches.
+      const exactMatch = machines.find((machine: Machine) => {
+        const id = machine.id.toLowerCase();
+        return id === cleanCodeLower || id === `machine-${cleanCodeLower}` ||
+          (!!machine.qrCode && machine.qrCode.toLowerCase() === cleanCodeLower) ||
+          machine.name?.toLowerCase() === cleanCodeLower;
+      });
+
+      const foundMachine = exactMatch || machines.find((machine: Machine) => {
         const machineIdLower = machine.id.toLowerCase();
         const machineNameLower = machine.name?.toLowerCase() || '';
         const machineQrCodeLower = machine.qrCode?.toLowerCase() || '';

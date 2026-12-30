@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/use-toast';
 import { InventoryPart } from '@/types';
-import { addDays, formatDate } from '@/utils/dateUtils';
+import { addDays, toDateInputValue } from '@/utils/dateUtils';
 import { formatCurrency } from '@/utils/currencyUtils';
 import { useInvoices } from '@/hooks/useInvoices';
 import { ReceiptText } from 'lucide-react';
@@ -22,7 +22,7 @@ const InventoryDirectSale: React.FC<InventoryDirectSaleProps> = ({ parts, onSell
   const [selectedPartId, setSelectedPartId] = useState('');
   const [quantity, setQuantity] = useState(1);
   const [unitSalePrice, setUnitSalePrice] = useState(0);
-  const [dueDate, setDueDate] = useState<string>(formatDate(addDays(new Date().toISOString(), 14)));
+  const [dueDate, setDueDate] = useState<string>(toDateInputValue(addDays(new Date(), 14)));
   const [notes, setNotes] = useState('');
   const [createInvoice, setCreateInvoice] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -142,7 +142,7 @@ const InventoryDirectSale: React.FC<InventoryDirectSaleProps> = ({ parts, onSell
       setCustomerName('');
       setNotes('');
       setCreateInvoice(true);
-      setDueDate(formatDate(addDays(new Date().toISOString(), 14)));
+      setDueDate(toDateInputValue(addDays(new Date(), 14)));
     } finally {
       setSaving(false);
     }

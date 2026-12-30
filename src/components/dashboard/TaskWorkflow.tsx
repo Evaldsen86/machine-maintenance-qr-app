@@ -29,6 +29,7 @@ import { formatCurrency } from '@/utils/currencyUtils';
 import InvoiceGenerator from '@/components/invoice/InvoiceGenerator';
 import InvoicePreview from '@/components/invoice/InvoicePreview';
 import { useInvoices } from '@/hooks/useInvoices';
+import { useNavigate } from 'react-router-dom';
 import PartsManager from '@/components/machine/PartsManager';
 import { useInventory } from '@/hooks/useInventory';
 import {
@@ -57,6 +58,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
 }) => {
   const { user, hasPermission } = useAuth();
   const { addInvoice } = useInvoices();
+  const navigate = useNavigate();
   const { changeQuantity } = useInventory();
   const [isWorking, setIsWorking] = useState(false);
   const [currentTimeEntry, setCurrentTimeEntry] = useState<TimeEntry | null>(null);
@@ -223,6 +225,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       entry.description.includes(task.title) || entry.id === task.timeEntryId
     );
     const activeEntries = taskEntries.filter((entry: TimeEntry) => entry.status === 'active');
+    setTimeEntries(taskEntries);
     setActiveTimeEntries(activeEntries);
     
     // If no one is working, set task back to pending
@@ -310,6 +313,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     const saved = addInvoice({
       ...invoice,
       taskId: task.id,
+      offerId: task.offerId,
       machineId: machine.id,
     });
     const updatedTask: Task = {
@@ -597,7 +601,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
           )}
 
           {task.invoiceId && (
-            <Button variant="outline" className="flex-1" disabled>
+            <Button variant="outline" className="flex-1" onClick={() => navigate('/invoices')}>
               <DollarSign className="h-4 w-4 mr-2" />
               Faktura genereret
             </Button>
@@ -657,6 +661,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
             <InvoiceGenerator
               timeEntries={timeEntries.filter(entry => entry.status === 'completed' || entry.status === 'approved')}
               customerId={task.customerId || 'default'}
+              initialHourlyRate={hourlyRate}
               customerName={customerName || 'Kunde'}
               onInvoiceGenerated={generateInvoice}
             />

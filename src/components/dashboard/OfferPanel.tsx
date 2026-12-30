@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -76,7 +76,22 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
   const addTask = addTaskProp ?? addTaskFromHook;
   const { parts: inventoryParts, decreaseQuantity } = useInventory();
   const { addInvoice, invoices } = useInvoices();
-  const [offers, setOffers] = useState<Offer[]>([]);
+  const [offers, setOffersState] = useState<Offer[]>(() => {
+    try {
+      const stored = localStorage.getItem(storageKey);
+      return stored ? migrateOffers(JSON.parse(stored) as Offer[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const offersRef = useRef(offers);
+  // Persist synchronously: several actions navigate away right after saving.
+  const setOffers = (update: (prev: Offer[]) => Offer[]) => {
+    const next = update(offersRef.current);
+    offersRef.current = next;
+    localStorage.setItem(storageKey, JSON.stringify(next));
+    setOffersState(next);
+  };
   const [customerName, setCustomerName] = useState('');
   const [title, setTitle] = useState('');
   const [validUntil, setValidUntil] = useState(getDefaultValidUntil());
@@ -91,21 +106,6 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
   const [offerToConvert, setOfferToConvert] = useState<Offer | null>(null);
   const [selectedMachineForProject, setSelectedMachineForProject] = useState('');
 
-  useEffect(() => {
-    const stored = localStorage.getItem(storageKey);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored) as Offer[];
-        setOffers(migrateOffers(parsed));
-      } catch {
-        setOffers([]);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    localStorage.setItem(storageKey, JSON.stringify(offers));
-  }, [offers]);
 
   const sortedOffers = useMemo(() => {
     return [...offers].sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
@@ -331,10 +331,8 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     }
 
     const itemsTotal = totalFromItems(offer.items || []);
-    const partsTotal = totalFromParts(offer.parts || []);
-    const totalAmount = itemsTotal + partsTotal;
     const hourlyRate = 750;
-    const estimatedHours = itemsTotal > 0 ? Math.max(1, Math.round(totalAmount / hourlyRate)) : 2;
+    const estimatedHours = itemsTotal > 0 ? Math.max(1, Math.round(itemsTotal / hourlyRate)) : 2;
 
     const newTask: Task = {
       id: `task-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
@@ -413,6 +411,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
       total,
       notes: offer.notes,
       offerId: offer.id,
+      taskId: offer.taskId,
       machineId: offer.machineId,
     });
     setOffers(prev => prev.map(o => o.id === offer.id ? { ...o, invoiceId: inv.id } : o));

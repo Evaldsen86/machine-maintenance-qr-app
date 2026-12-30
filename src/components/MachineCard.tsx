@@ -63,8 +63,9 @@ const MachineCard: React.FC<MachineCardProps> = ({ machine, onEdit }) => {
     >
       <div className="relative overflow-hidden h-40">
         <img 
-          src={machine.equipment[0]?.images?.[0] || '/placeholder.svg'} 
+          src={machine.equipment?.[0]?.images?.[0] || machine.images?.[0] || '/placeholder.svg'} 
           alt={machine.name} 
+          onError={(e) => { if (!e.currentTarget.src.endsWith('/placeholder.svg')) e.currentTarget.src = '/placeholder.svg'; }}
           className="w-full h-full object-cover transition-transform duration-500 hover:scale-110"
         />
         {machine.status === 'maintenance' && (
@@ -101,7 +102,7 @@ const MachineCard: React.FC<MachineCardProps> = ({ machine, onEdit }) => {
         
         <div className="flex items-center text-muted-foreground">
           <Calendar className="h-4 w-4 mr-2" /> 
-          <span>Årgang: {machine.year}</span>
+          <span>Årgang: {machine.year || machine.equipment?.[0]?.specifications?.['Årgang'] || '–'}</span>
         </div>
       </CardContent>
       

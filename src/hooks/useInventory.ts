@@ -173,6 +173,15 @@ export const useInventory = () => {
   );
 
   const importBatch = useCallback(async (newParts: InventoryPart[]) => {
+    // Once IndexedDB has parts it becomes the source, so carry existing local parts over.
+    if ((await invDb.getPartsCount()) === 0) {
+      try {
+        const existing = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') as InventoryPart[];
+        if (existing.length > 0) await invDb.putPartsBatch(existing);
+      } catch {
+        /* ignore unreadable local data */
+      }
+    }
     await invDb.putPartsBatch(newParts);
     setUseIndexedDb(true);
     const fromLs = localStorage.getItem(SALES_KEY);
@@ -203,11 +212,12 @@ export const useInventory = () => {
 
   const refreshFromDb = useCallback(async () => {
     const all = await invDb.getAllParts(5000);
+    if (all.length === 0 && !useIndexedDb) return;
     setParts(all);
     const sales = await invDb.getAllSaleLines();
     setSaleLines(sales.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)));
     if (all.length > 0) setUseIndexedDb(true);
-  }, []);
+  }, [useIndexedDb]);
 
   const searchPartsInDb = useCallback(async (query: string) => {
     const results = await invDb.searchParts(query, 200);

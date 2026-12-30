@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "@/components/ui/use-toast";
 import { useAuth } from '@/hooks/useAuth';
 import { TimeEntry, Part, Invoice, InvoiceItem } from '@/types';
-import { formatDate, addDays } from '@/utils/dateUtils';
+import { formatDate, addDays, toDateInputValue } from '@/utils/dateUtils';
 import { Download, FileText } from 'lucide-react';
 import { formatCurrency } from '@/utils/currencyUtils';
 import InvoicePreview from './InvoicePreview';
@@ -16,6 +16,7 @@ interface InvoiceGeneratorProps {
   timeEntries: TimeEntry[];
   customerId: string;
   customerName: string;
+  initialHourlyRate?: number;
   onInvoiceGenerated?: (invoice: Invoice) => void;
 }
 
@@ -23,13 +24,15 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   timeEntries,
   customerId,
   customerName,
+  initialHourlyRate = 750,
   onInvoiceGenerated
 }) => {
   const { user } = useAuth();
   const [selectedEntries, setSelectedEntries] = useState<string[]>([]);
-  const [hourlyRate, setHourlyRate] = useState<number>(750);
+  const [hourlyRate, setHourlyRate] = useState<number>(initialHourlyRate);
+  useEffect(() => setHourlyRate(initialHourlyRate), [initialHourlyRate]);
   const [notes, setNotes] = useState<string>('');
-  const [dueDate, setDueDate] = useState<string>(formatDate(addDays(new Date(), 14).toISOString()));
+  const [dueDate, setDueDate] = useState<string>(toDateInputValue(addDays(new Date(), 14)));
 
   const buildInvoiceItems = (entries: TimeEntry[]) => {
     const items: InvoiceItem[] = [];
@@ -87,7 +90,7 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       customerId,
       customerName,
       date: new Date().toISOString(),
-      dueDate: new Date(dueDate).toISOString(),
+      dueDate: previewDueDate,
       status: 'draft',
       items,
       subtotal,
@@ -202,7 +205,7 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                         {entry.endTime && ` - ${formatDate(entry.endTime)}`}
                       </div>
                       <div className="text-sm text-muted-foreground">
-                        {entry.duration && `${entry.duration / 60} timer`}
+                        {entry.duration && `${(entry.duration / 60).toLocaleString('da-DK', { maximumFractionDigits: 2 })} timer`}
                       </div>
                       <div className="text-sm mt-1">{entry.description}</div>
                     </div>

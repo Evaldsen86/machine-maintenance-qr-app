@@ -160,3 +160,8 @@
   overflow: visible !important;
   z-index: 100000 !important;
 }
+
+/* Modale dialoger skal kunne scrolle, så knapper i bunden kan nås. Dropdowns renderes i portals. */
+[role="dialog"][data-state="open"].fixed {
+  overflow-y: auto !important;
+}

@@ -138,7 +138,7 @@ const TaskOverview: React.FC<TaskOverviewProps> = ({ machines, onTaskUpdate }) =
     if (onTaskUpdate && selectedMachine) {
       onTaskUpdate(updatedTask, selectedMachine.id);
     }
-    setShowTaskDialog(false);
+    setSelectedTask(updatedTask);
   };
 
   if (activeTasks.length === 0) {

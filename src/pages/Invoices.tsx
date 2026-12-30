@@ -56,12 +56,12 @@ const Invoices: React.FC = () => {
     }
 
     if (dateFrom) {
-      const from = new Date(dateFrom);
+      const from = new Date(`${dateFrom}T00:00:00`);
       from.setHours(0, 0, 0, 0);
       result = result.filter(inv => new Date(inv.date) >= from);
     }
     if (dateTo) {
-      const to = new Date(dateTo);
+      const to = new Date(`${dateTo}T00:00:00`);
       to.setHours(23, 59, 59, 999);
       result = result.filter(inv => new Date(inv.date) <= to);
     }

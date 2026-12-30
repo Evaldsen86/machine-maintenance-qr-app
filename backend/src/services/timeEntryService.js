@@ -106,6 +106,14 @@ const startTimer = async (auth, body, req) => {
     if (!machine) throw new ApiError(404, "Machine not found");
   }
 
+  if (body.customerId) {
+    const customer = await prisma.customer.findFirst({
+      where: tenantWhere(auth.companyId, { id: body.customerId }),
+      select: { id: true },
+    });
+    if (!customer) throw new ApiError(404, "Customer not found");
+  }
+
   if (body.offerId) {
     const offer = await prisma.offer.findFirst({
       where: tenantWhere(auth.companyId, { id: body.offerId }),
@@ -435,7 +443,18 @@ const patchTimeEntry = async (auth, id, body, req) => {
   if (body.description !== undefined) data.description = body.description;
   if (body.technicianNotes !== undefined) data.technicianNotes = body.technicianNotes;
   if (body.breakMinutes !== undefined) data.breakMinutes = body.breakMinutes;
-  if (body.machineId !== undefined) data.machineId = body.machineId;
+  if (body.machineId) {
+    const machine = await prisma.machine.findFirst({
+      where: tenantWhere(auth.companyId, { id: body.machineId }),
+      select: { id: true },
+    });
+    if (!machine) throw new ApiError(404, "Machine not found");
+  }
+  if (body.taskId) {
+    data.machineId = await resolveMachineFromTask(auth.companyId, body.taskId, body.machineId);
+  } else if (body.machineId !== undefined) {
+    data.machineId = body.machineId;
+  }
   if (body.taskId !== undefined) data.taskId = body.taskId;
 
   if (body.startTime) data.startTime = new Date(body.startTime);

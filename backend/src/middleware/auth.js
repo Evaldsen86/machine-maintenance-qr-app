@@ -14,12 +14,18 @@ const requireAuth = async (req, _res, next) => {
     const token = extractBearer(req.headers.authorization);
     if (!token) throw new ApiError(401, "Missing or invalid authorization header");
 
-    const payload = verifyAccessToken(token);
+    let payload;
+    try {
+      payload = verifyAccessToken(token);
+    } catch {
+      throw new ApiError(401, "Invalid or expired token");
+    }
     const user = await prisma.user.findFirst({
       where: {
         id: payload.sub,
         companyId: payload.companyId,
         deletedAt: null,
+        status: "active",
       },
       include: {
         userRoles: {

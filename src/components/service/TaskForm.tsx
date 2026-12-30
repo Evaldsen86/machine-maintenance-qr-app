@@ -26,6 +26,7 @@ import { toast } from "@/hooks/use-toast";
 import { CalendarIcon, ClipboardList } from "lucide-react";
 import { EquipmentType, Task, TaskPriority } from '@/types';
 import { useAuth } from '@/hooks/useAuth';
+import { mockUsers } from '@/data/mockData';
 import { format } from 'date-fns';
 import { da } from 'date-fns/locale';
 import { cn } from "@/lib/utils";
@@ -64,7 +65,7 @@ const TaskForm: React.FC<TaskFormProps> = ({
       title: "",
       description: "",
       equipmentType: "truck",
-      assignedTo: user?.name || "",
+      assignedTo: user?.id || "",
       status: "ready-for-repair",
       priority: "medium",
     },
@@ -92,7 +93,7 @@ const TaskForm: React.FC<TaskFormProps> = ({
       description: "",
       equipmentType: "truck",
       dueDate: undefined,
-      assignedTo: user?.name || "",
+      assignedTo: user?.id || "",
       status: "ready-for-repair",
       priority: "medium",
     });
@@ -115,11 +116,13 @@ const TaskForm: React.FC<TaskFormProps> = ({
     }
   };
 
-  const users = [
-    { id: '1', name: 'Admin' },
-    { id: '2', name: 'Technician' },
-    { id: '3', name: 'Mechanic' }
-  ];
+  // Same people TaskDialog offers; assignments are stored by user id.
+  const users = mockUsers
+    .filter(u => ['driver', 'mechanic', 'technician', 'blacksmith', 'admin'].includes(u.role))
+    .map(u => ({ id: u.id, name: u.name }));
+  if (user && !users.some(u => u.id === user.id)) {
+    users.unshift({ id: user.id, name: user.name });
+  }
 
   return (
     <div className="space-y-4 p-6 border rounded-lg bg-card shadow-sm">
@@ -294,7 +297,7 @@ const TaskForm: React.FC<TaskFormProps> = ({
               <FormItem>
                 <FormLabel>Tildel til (valgfrit)</FormLabel>
                 <FormControl>
-                  {users.some(u => u.name === form.watch('assignedTo')) ? (
+                  {users.some(u => u.id === form.watch('assignedTo')) ? (
                     <Select
                       onValueChange={(value) => form.setValue('assignedTo', value)}
                       value={form.watch('assignedTo')}
@@ -304,7 +307,7 @@ const TaskForm: React.FC<TaskFormProps> = ({
                       </SelectTrigger>
                       <SelectContent>
                         {users.map((user) => (
-                          <SelectItem key={user.id} value={user.name}>{user.name}</SelectItem>
+                          <SelectItem key={user.id} value={user.id}>{user.name}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>

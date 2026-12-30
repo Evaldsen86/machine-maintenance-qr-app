@@ -201,7 +201,7 @@ const Inventory: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
-      <main className="flex-1 page-container py-8">
+      <main className="flex-1 w-full min-w-0 page-container py-8">
         <div className="mb-6">
           <h1 className="text-2xl font-bold">Lagerbeholdning</h1>
           <p className="text-muted-foreground">

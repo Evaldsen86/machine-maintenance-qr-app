@@ -29,9 +29,19 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+// Read synchronously so route guards see the session on the first render after a reload.
+const readStoredUser = (): User | null => {
+  try {
+    const stored = localStorage.getItem('user');
+    return stored ? JSON.parse(stored) : null;
+  } catch {
+    return null;
+  }
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [user, setUser] = useState<User | null>(readStoredUser);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => readStoredUser() !== null);
   const [isPublicAccess, setIsPublicAccess] = useState<boolean>(false);
   const navigate = useNavigate();
 

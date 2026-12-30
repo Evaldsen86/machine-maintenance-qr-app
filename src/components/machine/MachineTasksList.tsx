@@ -73,7 +73,7 @@ const MachineTasksList: React.FC<MachineTasksListProps> = ({ machine, onTaskUpda
 
   const handleTaskUpdate = (updatedTask: Task) => {
     onTaskUpdate(updatedTask);
-    setShowTaskDialog(false);
+    setSelectedTask(updatedTask);
   };
 
   const handleTaskSubmit = (newTask: Task) => {
@@ -95,7 +95,23 @@ const MachineTasksList: React.FC<MachineTasksListProps> = ({ machine, onTaskUpda
             <Truck className="h-12 w-12 mx-auto text-muted-foreground/50 mb-3" />
             <h3 className="text-lg font-medium mb-2">Ingen opgaver</h3>
             <p className="text-muted-foreground">Der er ingen opgaver for denne maskine.</p>
+            {hasPermission('admin') && onTaskSubmit && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-4"
+                onClick={() => setShowTaskForm(!showTaskForm)}
+              >
+                <Plus className="h-4 w-4 mr-2" />
+                {showTaskForm ? 'Annuller' : 'Ny opgave'}
+              </Button>
+            )}
           </div>
+          {showTaskForm && onTaskSubmit && (
+            <div className="mt-4">
+              <TaskForm machineId={machine.id} onSubmit={handleTaskSubmit} />
+            </div>
+          )}
         </CardContent>
       </Card>
     );
@@ -104,8 +120,8 @@ const MachineTasksList: React.FC<MachineTasksListProps> = ({ machine, onTaskUpda
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex flex-wrap items-center gap-2">
             <Truck className="h-5 w-5" />
             Opgaver for {machine.name}
             <Badge variant="secondary" className="ml-2">

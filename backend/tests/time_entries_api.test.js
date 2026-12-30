@@ -7,8 +7,7 @@ const RUN_DB_TESTS =
 
 describe("Time entries API (integration)", () => {
   if (!RUN_DB_TESTS) {
-    test("skipped (set RUN_PHASE6A_DB_TESTS=true and configure DATABASE_URL/JWT_SECRET)", () => {
-      expect(true).toBe(true);
+    test.skip("skipped (set RUN_PHASE6A_DB_TESTS=true and configure DATABASE_URL/JWT_SECRET)", () => {
     });
     return;
   }

@@ -180,11 +180,11 @@ const MachineInfoCards: React.FC<MachineInfoCardsProps> = ({ machine }) => {
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div className="space-y-2">
               <div className="font-medium">Tilføjet</div>
-              <div className="text-muted-foreground">01/05/2023</div>
+              <div className="text-muted-foreground">{machine.createdAt ? new Date(machine.createdAt).toLocaleDateString('da-DK') : '–'}</div>
             </div>
             <div className="space-y-2">
               <div className="font-medium">Sidst opdateret</div>
-              <div className="text-muted-foreground">15/09/2023</div>
+              <div className="text-muted-foreground">–</div>
             </div>
             <div className="space-y-2">
               <div className="font-medium">Antal servicebesøg</div>
@@ -192,7 +192,7 @@ const MachineInfoCards: React.FC<MachineInfoCardsProps> = ({ machine }) => {
             </div>
             <div className="space-y-2">
               <div className="font-medium">Næste inspektion</div>
-              <div className="text-muted-foreground">01/01/2024</div>
+              <div className="text-muted-foreground">{(() => { const next = (machine.maintenanceSchedules || []).map(s => s.nextDue).filter(Boolean).sort()[0]; return next ? new Date(next).toLocaleDateString('da-DK') : '–'; })()}</div>
             </div>
           </div>
         </CardContent>

@@ -32,11 +32,21 @@ const validateEnvVariables = () => {
   }
 };
 
+// Legacy Supabase is optional: without it the rest of the app must still start.
+// Calls then fail against an unroutable host and callers use their existing error paths.
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
 // Validate environment variables before creating client
-validateEnvVariables();
+if (isSupabaseConfigured) {
+  validateEnvVariables();
+} else {
+  console.warn('Supabase is not configured; legacy Supabase features are disabled.');
+}
 
 // Create Supabase client with auto-retry and better error handling
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+export const supabase = createClient(
+  isSupabaseConfigured ? supabaseUrl : 'http://supabase-not-configured.invalid',
+  isSupabaseConfigured ? supabaseAnonKey : 'not-configured', {
   auth: {
     autoRefreshToken: true,
     persistSession: true,

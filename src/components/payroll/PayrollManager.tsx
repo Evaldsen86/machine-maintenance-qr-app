@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/use-toast";
 import { useAuth } from '@/hooks/useAuth';
 import { TimeEntry, PayrollEntry } from '@/types';
-import { getStartOfMonth } from '@/utils/dateUtils';
+import { toDateInputValue } from '@/utils/dateUtils';
 import { Download, FileText, Check, X, Send } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -24,10 +24,21 @@ const PayrollManager: React.FC<PayrollManagerProps> = ({
 }) => {
   const { user, hasPermission } = useAuth();
   const [payrollEntries, setPayrollEntries] = useState<PayrollEntry[]>([]);
-  const [selectedPeriod, setSelectedPeriod] = useState<string>(getStartOfMonth().substring(0, 7)); // YYYY-MM
+  const [selectedPeriod, setSelectedPeriod] = useState<string>(toDateInputValue(new Date()).substring(0, 7)); // YYYY-MM
   const [notes, setNotes] = useState<string>('');
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [entryToDelete, setEntryToDelete] = useState<string | null>(null);
+
+  // Profile.tsx persists entries under this key; restore them on mount.
+  useEffect(() => {
+    if (!user) return;
+    try {
+      const stored = localStorage.getItem(`payroll_entries_${user.id}`);
+      if (stored) setPayrollEntries((JSON.parse(stored) as PayrollEntry[]).reverse());
+    } catch {
+      setPayrollEntries([]);
+    }
+  }, [user?.id]);
 
   const handleGeneratePayroll = () => {
     if (!user) {
@@ -41,7 +52,7 @@ const PayrollManager: React.FC<PayrollManagerProps> = ({
 
     const [year, month] = selectedPeriod.split('-');
     const startDate = new Date(parseInt(year), parseInt(month) - 1, 1);
-    const endDate = new Date(parseInt(year), parseInt(month), 0);
+    const endDate = new Date(parseInt(year), parseInt(month), 0, 23, 59, 59, 999);
 
     const periodEntries = timeEntries.filter(entry => {
       if (entry.status !== 'approved') return false;
