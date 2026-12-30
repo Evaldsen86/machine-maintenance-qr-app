@@ -2,12 +2,12 @@
 
 Til mødet med udvikleren. Selve gennemgangen tager cirka 15 minutter.
 
-**Hovedbudskab:** Det, du viser, er en fungerende prototype af arbejdsgangen. Data ligger kun i browseren. Den nye PostgreSQL-backend findes, men skærmene bruger den endnu ikke.
+**Hovedbudskab:** Det meste af det, du viser, er en prototype af arbejdsgangen, hvor data kun ligger i browseren. Login, maskiner og offentlige QR-koder virker også mod den nye PostgreSQL-backend (se [Test den offentlige QR-side](#test-den-offentlige-qr-side)).
 
 ## Før mødet
 
-1. Hent koden med rettelserne. Er pull requesten ikke flettet ind, så skift til branchen `cursor/demo-prep-handover-bdad`.
-2. Kør `npm install` og derefter `npm run dev`. Åbn http://localhost:8081.
+1. Hent koden med rettelserne. Er pull requesten ikke flettet ind, så skift til branchen `cursor/public-qr-security-bdad`.
+2. Kør `npm install` og derefter `npm run demo`. Åbn http://localhost:8081. Der må ikke stå en `VITE_API_URL` i en `.env`-fil i projektmappen.
 3. Brug en **ny, tom browserprofil** (fx en gæsteprofil i Chrome). Så blandes demoen ikke med rigtige data. Bliv i samme profil hele vejen.
 4. Skriv **DEMO** foran alle navne. Brug ingen rigtige kunder eller medarbejdere.
 5. Prøv forløbet igennem én gang inden møtet.
@@ -38,7 +38,7 @@ Vis oversigten og fanerne **Opgaver**, **Kalender** og **Leder**.
 ### 3. QR-kode
 Klik **QR-kode** og vis koden. Du kan downloade den som PNG.
 Vis derefter **Scan QR** → **Manuel Indtastning**, skriv `DEMO Lastbil 1` og klik **Find Maskine**.
-*Sig:* Kamerascanning er rettet i koden, men ikke afprøvet med et rigtigt kamera. Telefonens almindelige kamera kan ikke åbne koden endnu.
+*Sig:* I demotilstand virker koden kun for indloggede brugere. Rigtige, offentlige QR-koder laves med backenden. Kamerascanning er ikke afprøvet med et rigtigt kamera.
 
 ### 4. Tilbud bliver til opgave
 **Dashboard** → **Tilbud** → **Opret nyt tilbud**. Kunde `DEMO Kunde ApS`, titel `DEMO Bremseservice`, vælg maskinen, status **Accepteret**, én linje `Arbejde`, antal 2, pris 750. Klik **Opret tilbud** og derefter **Opret projekt**.
@@ -65,14 +65,57 @@ Klik **Faktura genereret** for at åbne fakturalisten, og vis **Se**. Gå til **
 Vis under **Lager**, at beholdningen er faldet fra 10 til 9.
 
 ### 10. Backend (fortæl eller vis koden)
-Vis udvikleren `backend/src/services/timeEntryService.js` og `database/prisma/schema.prisma`. 38 integrationstests er bestået mod en isoleret testdatabase, heraf 20 nye tests af adskillelse mellem virksomheder.
+Vis udvikleren `backend/src/services/timeEntryService.js` og `database/prisma/schema.prisma`. 52 integrationstests er bestået mod en isoleret testdatabase, herunder tests af offentlig QR-adgang og adskillelse mellem virksomheder.
+
+## Test den offentlige QR-side
+
+### Engangsopsætning på Windows
+
+Bed gerne en udvikler om hjælp til dette afsnit. Du skal have Node.js og PostgreSQL installeret og en tom database, fx `maskiina_dev`.
+
+1. Kopiér `backend/.env.example` til `backend/.env` og åbn den i Notesblok.
+2. Ret `DATABASE_URL`, så den passer til din database.
+3. Sæt `JWT_SECRET` til en lang, tilfældig tekst og `SEED_PASSWORD` til en adgangskode på mindst 12 tegn, som du selv vælger.
+4. Kør i PowerShell fra projektmappen:
+
+```powershell
+npm install
+cd backend
+npm install
+npm run prisma:generate
+npm run prisma:migrate:local
+npm run seed:v1
+npm start
+```
+
+5. Åbn et nyt PowerShell-vindue i projektmappen og kør:
+
+```powershell
+$env:VITE_API_URL="http://localhost:3000/api/v1"
+npm run dev
+```
+
+Næste gang er det nok at køre `npm start` i `backend` og gentage trin 5.
+
+### Afprøvning i Chrome
+
+1. Åbn http://localhost:8081 og log ind som `admin@maskiina.local` med din valgte adgangskode.
+2. Klik **Indstillinger**, slå **Tillad offentlig visning via QR-kode** til, vælg felter og klik **Gem indstillinger**.
+3. Gå til **Maskiner** → **Ny maskine**, udfyld felterne og klik **Gem maskine**. Åbn maskinen.
+4. Klik **Opret QR-kode**.
+5. Udfyld fx type og årgang under **Offentlige oplysninger** og klik **Godkend og offentliggør**.
+6. Klik **Kopiér link**. Åbn et inkognitovindue med Ctrl+Shift+N og indsæt linket. Her ser du kun de godkendte oplysninger.
+7. Prøv at skrive http://localhost:8081/dashboard i inkognitovinduet. Du bliver sendt til login.
+8. Klik **Spær kode** → **Bekræft** i det første vindue og genindlæs inkognitovinduet. Oplysningerne er væk.
+
+Linket virker kun på den computer, hvor programmet kører. En telefon kan først åbne det, når systemet er sat i drift på en server.
 
 ## Det er stadig ufærdigt
 
 | Område | Status |
 |---|---|
-| Login i demoen | Testbrugere uden rigtig adgangskode |
-| Lagring | Kun i denne browser |
+| Login i demoen | Testbrugere uden rigtig adgangskode; slået fra i drift |
+| Lagring | Prototypen gemmer kun i browseren. Med backend vises kun maskiner, QR og indstillinger |
 | Kunder, arbejdsordrer, projekter | Mangler som selvstændige moduler |
 | Løn | Kun skitse; eksporten laver ingen fil |
 | Fakturering | Kladder uden nummer og uden fuld sporbarhed |
@@ -88,9 +131,10 @@ Undgå at vise løn, e-læring, dokumentupload og CSV-import af lager.
 
 Giv udvikleren `docs/DEVELOPER_HANDOVER.md` og `docs/DEVELOPER_TASK_LIST.md`.
 
-1. **Først (P0):** fjerne den indbyggede adgangskode, reparere databasemigreringen, få Docker, automatiske tests og backup til at virke.
-2. **Dernæst (P1):** rigtigt login og roller, og flytte maskiner, opgaver og tidsregistrering over på PostgreSQL.
-3. **Økonomi:** adskille status for godkendelse, løn, fakturering og arkiv, og bygge sporbar fakturering efter `docs/INVOICE_TRACEABILITY_REVIEW.md`.
+1. **Selv nu:** skift den adgangskode, der tidligere stod i koden, alle steder hvor den bruges.
+2. **Først (P0):** reparere databasemigreringen, få Docker, automatiske tests og backup til at virke.
+3. **Dernæst (P1):** rigtigt login og roller, og flytte maskiner, opgaver og tidsregistrering over på PostgreSQL.
+4. **Økonomi:** adskille status for godkendelse, løn, fakturering og arkiv, og bygge sporbar fakturering efter `docs/FINANCIAL_TRACEABILITY_DESIGN.md`. Hele rækkefølgen står i `docs/ROADMAP.md`.
 
 ### Gode spørgsmål til udvikleren
 - Er du enig i vurderingen og timeestimaterne?
@@ -100,6 +144,8 @@ Giv udvikleren `docs/DEVELOPER_HANDOVER.md` og `docs/DEVELOPER_TASK_LIST.md`.
 - Kan vi starte med en lille, afgrænset opgave til fast pris?
 
 ## Hvis noget driller
+- **"Login er ikke konfigureret":** start demoen med `npm run demo`.
+- **Logget ud efter et kvarter:** med backend udløber login efter 15 minutter. Log ind igen.
 - **Forkert side eller gamle data:** genindlæs siden.
 - **Data er væk:** tjek, at du er i samme browserprofil og på samme adresse.
 - **Timerne mangler på opgaven:** beskrivelsen skal indeholde opgavens titel.

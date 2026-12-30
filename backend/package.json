@@ -13,6 +13,7 @@
     "prisma:generate": "prisma generate --schema ../database/prisma/schema.prisma && node -e \"const fs=require('fs');const p=require('path');const src=p.join('..','node_modules','.prisma');const dest=p.join('node_modules','.prisma');if(fs.existsSync(src)){fs.cpSync(src,dest,{recursive:true});console.log('Synced .prisma client into backend/node_modules');}\"",
     "prisma:migrate:dev": "prisma migrate dev --schema ../database/prisma/schema.prisma",
     "prisma:migrate:deploy": "prisma migrate deploy --schema ../database/prisma/schema.prisma",
+    "prisma:migrate:local": "node src/scripts/migrateLocal.js",
     "seed:v1": "node src/scripts/seed.js",
     "email:process": "node src/jobs/processEmailOutbox.js",
     "test": "jest --detectOpenHandles",

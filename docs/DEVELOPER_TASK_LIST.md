@@ -1,35 +1,36 @@
 # Developer Task List
 
-**Estimates, not verified findings.** Hours are rough ranges for one experienced developer, including tests and review. They exclude waiting time, third-party fees and major rework. Dependencies refer to task IDs below.
+**Estimates, not verified findings.** Hours are rough ranges for one experienced developer, including tests and review. They exclude waiting time, third-party fees and major rework. Dependencies refer to task IDs below. The suggested order across priorities is in [ROADMAP.md](ROADMAP.md).
 
 ## Summary
 
 | Priority | Meaning | Tasks | Estimated hours |
 |---|---|---|---|
-| P0 | Critical blockers | 7 | 37–67 |
-| P1 | Required for internal pilot | 17 | 286–480 |
-| P2 | Required for commercial launch | 9 | 166–284 |
-| P3 | Future functionality | 7 | 265–454 |
-| | **Total** | 40 | **754–1285** |
+| P0 | Critical blockers | 4 | 26–47 |
+| P1 | Required for internal pilot | 19 | 291–492 |
+| P2 | Required for commercial launch | 13 | 272–460 |
+| P3 | Future functionality | 11 | 341–582 |
+| | **Total** | 47 | **930–1581** |
+
+Previous total: 40 tasks, 754–1285 hours. The increase comes from the automation engine, email service, job worker, UX work and a more detailed rental and billing scope.
 
 P0 and P1 together are the cost of reaching an internal pilot on PostgreSQL. A narrower pilot limited to time registration and payroll could defer P1-10, P1-11 and P1-15.
 
+## Completed
+
+| Task | Outcome |
+|---|---|
+| P0-1 Remove hardcoded credentials | Removed from the tree. **The owner must still rotate the password** and decide on repository visibility |
+| P0-3 Disable mock fallback | Done: `npm run demo` only, `/auth/me`, all roles mapped |
+| P0-4 Harden seed and secrets | Done |
+| Public QR access | Done; see [PUBLIC_QR_ACCESS_DESIGN.md](PUBLIC_QR_ACCESS_DESIGN.md) |
+| Startup switch to PostgreSQL | `npm start`/`npm run dev` verified; Docker verification stays in P0-5 |
+
 ## P0: Critical blockers
-
-### P0-1 Remove hardcoded credentials and rotate them
-
-Delete the hardcoded admin login and the published password. Rotate that password wherever it is reused. Decide whether the repository should be private.
-
-- **Affected files:** `src/hooks/useAuth.tsx`, `src/pages/Index.tsx`, `TEST_CREDENTIALS.md`, `PREVIEW_WITHOUT_ADMIN.md`
-- **Dependencies:** Owner decision; demo login via mock users remains
-- **Acceptance criteria:** No real-looking credential remains in the tree; owner confirms rotation
-- **Estimate:** 2–4 hours
-- **Complexity:** Low
-- **Risks:** History keeps the old value, so rotation is mandatory
 
 ### P0-2 Repair the initial Prisma migration
 
-Remove the UTF-8 BOM that makes `prisma migrate deploy` fail on an empty database, after checking whether any database has applied it.
+Remove the UTF-8 BOM that makes `prisma migrate deploy` fail on an empty database, after checking whether any database has applied it. Then remove the local workaround `backend/src/scripts/migrateLocal.js`.
 
 - **Affected files:** `database/prisma/migrations/20250701120000_phase6a_init/migration.sql`
 - **Dependencies:** Owner approval to touch an existing migration
@@ -38,36 +39,14 @@ Remove the UTF-8 BOM that makes `prisma migrate deploy` fail on an empty databas
 - **Complexity:** Low
 - **Risks:** Checksum mismatch if an existing database applied a different version
 
-### P0-3 Disable mock fallback when the API is in use
-
-Put mock login behind an explicit demo flag and never fall back after an API error. Validate restored sessions with a `/auth/me` endpoint and map all backend roles.
-
-- **Affected files:** `src/hooks/useAuth.tsx`, `src/lib/apiClient.ts`, `backend/src/routes/v1/auth.routes.js`
-- **Dependencies:** None
-- **Acceptance criteria:** A failed API login never opens a local session; production builds contain no mock login
-- **Estimate:** 4–8 hours
-- **Complexity:** Low
-- **Risks:** Breaks the demo if the flag is not set for demo builds
-
-### P0-4 Harden seed and secrets
-
-Refuse default seed passwords and placeholder JWT/job secrets in production; do not reset passwords on rerun.
-
-- **Affected files:** `backend/src/scripts/seed.js`, `backend/src/config/env.js`, `.env.example`, `backend/.env.example`
-- **Dependencies:** None
-- **Acceptance criteria:** Startup and seed fail fast on weak or default secrets
-- **Estimate:** 3–6 hours
-- **Complexity:** Low
-- **Risks:** Existing tests rely on the default seed password
-
 ### P0-5 Make Docker Compose run the v1 stack
 
-Start `src/server.js`, include the Prisma schema and generated client, add a migration step, serve the SPA with fallback, keep the `/api` prefix, add TLS, `.dockerignore`, healthchecks and stop publishing DB ports.
+Startup already points at `src/server.js` (Docker unverified). Verify the image, add a migration step, serve the SPA with fallback, keep the `/api` prefix, add TLS, `.dockerignore`, healthchecks, redact QR tokens in logs and stop publishing DB ports. See SELF_HOSTED_ARCHITECTURE.md.
 
 - **Affected files:** `docker-compose.yml`, `backend/Dockerfile`, `Dockerfile`, `docker/nginx.conf`
 - **Dependencies:** P0-2
 - **Acceptance criteria:** `docker compose up` on a clean host serves the UI over HTTPS and `/api/v1/health` through nginx
-- **Estimate:** 12–20 hours
+- **Estimate:** 10–18 hours
 - **Complexity:** Medium
 - **Risks:** Untested in this review because Docker was unavailable
 
@@ -97,18 +76,18 @@ Nightly encrypted off-site `pg_dump` plus file backups, retention, monitoring an
 
 ### P1-1 Session and auth hardening
 
-Rate-limit login, add refresh/logout, password change and reset, security headers, `trust proxy`, correct error mapping and production logging.
+Add refresh/logout, password change and reset, a CSP for the SPA, correct error mapping and production logging. Basic login throttling and API headers exist.
 
 - **Affected files:** `backend/src/app.js`, `backend/src/middleware/*`, `backend/src/routes/v1/auth.routes.js`, `backend/src/utils/jwt.js`
-- **Dependencies:** P0-3
+- **Dependencies:** None
 - **Acceptance criteria:** Brute force is throttled; logout revokes the session; users are not thrown out after 15 minutes
-- **Estimate:** 12–20 hours
+- **Estimate:** 10–18 hours
 - **Complexity:** Medium
 - **Risks:** Token storage choice affects CSRF handling
 
 ### P1-2 User and role administration
 
-Role assignment API, finance role, last-admin protection, restricted user listing, permission-based checks, and connect the UI.
+Role assignment API, `finance` role, last-admin protection, permission-based checks, and connect the UI. Users created through the API currently get no role.
 
 - **Affected files:** `backend/src/routes/v1/users.routes.js`, `roles.routes.js`, `backend/src/middleware/authorize.js`, `src/pages/UserManagement.tsx`
 - **Dependencies:** P1-1
@@ -128,14 +107,14 @@ Composite foreign keys `(companyId, id)` on cross-entity relations; consider row
 - **Complexity:** Medium
 - **Risks:** Migration on populated tables
 
-### P1-4 Connect machines, equipment and QR to the API
+### P1-4 Complete machines and equipment on the API
 
-Add equipment to the schema, expose CRUD and QR endpoints to the UI, use URL-based QR payloads with server-issued tokens.
+QR tokens and a basic API-backed machine list and detail exist. Add `MachineEquipment`, editing, search, batch QR printing and the remaining machine features.
 
-- **Affected files:** `src/hooks/useMachines.ts`, `src/pages/MachineDetail.tsx`, `backend/src/routes/v1/machines.routes.js`, `qrCodes.routes.js`, `src/components/machine/MachineQRSection.tsx`
+- **Affected files:** `src/pages/ServerMachines.tsx`, `src/pages/ServerMachineDetail.tsx`, `src/hooks/useMachines.ts`, `backend/src/routes/v1/machines.routes.js`
 - **Dependencies:** P1-2
-- **Acceptance criteria:** A machine created on one device appears on another; scanning with a phone opens it
-- **Estimate:** 24–40 hours
+- **Acceptance criteria:** A machine and its equipment can be created, edited and found across devices
+- **Estimate:** 16–28 hours
 - **Complexity:** High
 - **Risks:** Large impedance mismatch between nested frontend data and relational tables
 
@@ -152,7 +131,7 @@ Customer CRUD; Project/WorkOrder model with numbers, customer, responsible manag
 
 ### P1-6 Independent time-entry statuses and locking
 
-Split approval, payroll, invoicing and archive status; partial unique index for one running timer; transactional conditional updates; lock submitted and approved entries.
+Split approval, payroll, invoicing and archive status; partial unique index for one running timer; transactional conditional updates; lock submitted and approved entries. See FINANCIAL_TRACEABILITY_DESIGN.md.
 
 - **Affected files:** `database/prisma/schema.prisma`, `backend/src/services/timeEntryService.js`, `backend/src/utils/timeEntryRoles.js`
 - **Dependencies:** P0-2
@@ -207,7 +186,7 @@ Prices, stock movement ledger, transactional consumption, reservations, import w
 
 ### P1-11 Traceable invoicing core
 
-Generic invoice lines, source allocations, numbering, draft review, finalization, credit notes and bidirectional views. See INVOICE_TRACEABILITY_REVIEW.md.
+Generic invoice lines, source allocations, numbering, draft review, finalization, credit notes and bidirectional views. See FINANCIAL_TRACEABILITY_DESIGN.md.
 
 - **Affected files:** `database/prisma/schema.prisma`, new invoice service, `src/hooks/useInvoices.ts`, `src/components/invoice/*`, `src/pages/Invoices.tsx`, `src/utils/invoicePdf.ts`
 - **Dependencies:** P1-5, P1-6, P1-8, P1-10
@@ -242,7 +221,7 @@ Audit logins and all administrative writes; read-only audit API.
 
 Fix starvation and stuck rows, enqueue in the transaction, run a scheduler.
 
-- **Affected files:** `backend/src/services/emailOutboxService.js`, `emailDispatcher.js`, `backend/src/jobs/*`
+- **Affected files:** `backend/src/email/emailOutboxService.js`, `emailDispatcher.js`, `backend/src/jobs/*`
 - **Dependencies:** P0-5
 - **Acceptance criteria:** Exhausted failures do not block new mail; retries run unattended
 - **Estimate:** 8–14 hours
@@ -281,6 +260,28 @@ Import machines, users, customers and stock; write short user instructions.
 - **Estimate:** 8–16 hours
 - **Complexity:** Low
 - **Risks:** Poor source data
+
+### P1-18 Background job worker
+
+PostgreSQL `Job` queue, `JobSchedule`, `DomainEvent` outbox and the worker process. See SELF_HOSTED_ARCHITECTURE.md.
+
+- **Affected files:** `backend/src/jobs/worker.js` (new), `database/prisma/schema.prisma`, `docker-compose.yml`
+- **Dependencies:** P0-5
+- **Acceptance criteria:** Jobs survive a worker restart; a schedule fires once per occurrence
+- **Estimate:** 12–20 hours
+- **Complexity:** Medium
+- **Risks:** Handlers that are not idempotent
+
+### P1-19 Remove Supabase
+
+Execute the Supabase steps of SUPABASE_REMOVAL_PLAN.md after the owner confirms whether hosted data exists.
+
+- **Affected files:** `src/lib/supabase.ts`, `src/pages/AddMachine.tsx`, `supabase/`, `package.json`
+- **Dependencies:** Owner confirmation
+- **Acceptance criteria:** No Supabase code or package remains; the app builds and runs without it
+- **Estimate:** 3–6 hours
+- **Complexity:** Low
+- **Risks:** Losing hosted data that was not exported
 
 ## P2: Required for commercial launch
 
@@ -330,7 +331,7 @@ Platform admin role, tenant provisioning, tenant-aware login, per-company settin
 
 ### P2-5 Accounting integration
 
-Export adapter with idempotency keys and status sync.
+Vendor-neutral `AccountingAdapter` with idempotency keys and status sync. See RECURRING_BILLING_DESIGN.md.
 
 - **Affected files:** New integration service
 - **Dependencies:** P1-11; choice of system
@@ -374,25 +375,69 @@ External penetration test, monitoring, alerting, pagination, dependency updates,
 
 ### P2-9 Legacy removal
 
-Execute LEGACY_CLEANUP_PLAN.md.
+Execute LEGACY_CLEANUP_PLAN.md and the MongoDB steps of SUPABASE_REMOVAL_PLAN.md.
 
-- **Affected files:** `backend/server.js`, `src/lib/supabase.ts`, `supabase/`
-- **Dependencies:** Replacement modules verified
+- **Affected files:** `backend/server.js` and siblings, legacy tests
+- **Dependencies:** P0-5; replacement modules verified
 - **Acceptance criteria:** No references remain and CI is green
-- **Estimate:** 8–14 hours
+- **Estimate:** 6–10 hours
 - **Complexity:** Low
 - **Risks:** Removing something still used
 
+### P2-10 Automation engine core
+
+`AutomationRule`, executions, deliveries, in-app notifications, escalation, dedup and an admin UI. See AUTOMATION_ENGINE_DESIGN.md.
+
+- **Affected files:** New automation service and routes, settings UI
+- **Dependencies:** P1-18, P1-14, P1-2
+- **Acceptance criteria:** A rule fires once per occurrence in the company time zone and its history is visible
+- **Estimate:** 30–50 hours
+- **Complexity:** High
+- **Risks:** Notification noise
+
+### P2-11 Automation rule catalogue
+
+Implement the remaining rule types as their data becomes available.
+
+- **Affected files:** Automation rule registry
+- **Dependencies:** P2-10, P2-12; each rule's data prerequisite
+- **Acceptance criteria:** Every catalogue rule has fixture tests and cannot be enabled without its data
+- **Estimate:** 30–50 hours
+- **Complexity:** Medium
+- **Risks:** Depends on many other modules
+
+### P2-12 Email service
+
+Per-company senders, templates, preview, approval, scheduling, history and follow-ups. See EMAIL_SERVICE_DESIGN.md.
+
+- **Affected files:** `backend/src/email/`, new settings UI
+- **Dependencies:** P1-14, P1-18
+- **Acceptance criteria:** External mail waits for approval; follow-ups stop when the record is resolved
+- **Estimate:** 24–40 hours
+- **Complexity:** Medium
+- **Risks:** Deliverability and spoofed senders
+
+### P2-13 UX simplification
+
+Permission-based navigation, role-based home pages and fewer duplicate tabs. See the UX review in ROADMAP.md.
+
+- **Affected files:** `src/App.tsx`, `src/components/Navbar.tsx`, module pages
+- **Dependencies:** P1-2, P1-7
+- **Acceptance criteria:** Each role reaches its main task from the home page; no duplicate entry points
+- **Estimate:** 24–40 hours
+- **Complexity:** Medium
+- **Risks:** Disrupting familiar workflows
+
 ## P3: Future functionality
 
-### P3-1 Equipment rental
+### P3-1 Rental core
 
-Agreements, rates, off-hire, extensions and draft generation.
+Agreements, lines, availability, delivery, extension, off-hire and return. See RENTAL_MANAGEMENT_DESIGN.md.
 
 - **Affected files:** New rental module
-- **Dependencies:** P1-11
-- **Acceptance criteria:** Overlapping billing for the same equipment is rejected by the database
-- **Estimate:** 60–100 hours
+- **Dependencies:** P1-5, P1-11
+- **Acceptance criteria:** The database rejects double-booking of the same machine
+- **Estimate:** 36–60 hours
 - **Complexity:** High
 - **Risks:** Complex pricing rules
 
@@ -431,7 +476,7 @@ Server-side content, video storage, progress and approvals.
 
 ### P3-5 AI assistant platform
 
-Tool gateway, permission checks, citations, approval queue, evaluation set.
+Tool gateway, permission checks, citations, approval queue, evaluation set. See AI_INTEGRATION_ARCHITECTURE.md.
 
 - **Affected files:** New assistant service
 - **Dependencies:** P2-6, P2-8
@@ -442,7 +487,7 @@ Tool gateway, permission checks, citations, approval queue, evaluation set.
 
 ### P3-6 Three role assistants
 
-Workshop, warehouse and technical manager assistants.
+Workshop, warehouse and technical manager assistants. See AI_INTEGRATION_ARCHITECTURE.md.
 
 - **Affected files:** New assistant tools
 - **Dependencies:** P3-5
@@ -461,3 +506,47 @@ Profitability, turnover and trend reports.
 - **Estimate:** 20–40 hours
 - **Complexity:** Medium
 - **Risks:** Incomplete cost data
+
+### P3-8 Rental pricing, charges and inspections
+
+Rates, customer prices, snapshots, discounts, deposits, charges, inspections and documents.
+
+- **Affected files:** Rental module
+- **Dependencies:** P3-1, P2-3
+- **Acceptance criteria:** Later price changes do not alter confirmed agreements
+- **Estimate:** 24–40 hours
+- **Complexity:** High
+- **Risks:** Complex pricing rules
+
+### P3-9 Rental user interface
+
+Availability calendar, agreement editor and mobile delivery/return flow.
+
+- **Affected files:** New rental pages in `src/`
+- **Dependencies:** P3-8
+- **Acceptance criteria:** A full rental from booking to return works on desktop and mobile
+- **Estimate:** 30–50 hours
+- **Complexity:** Medium
+- **Risks:** Scope of calendar features
+
+### P3-10 Recurring billing engine
+
+Billing periods, proration, runs and idempotent draft creation. See RECURRING_BILLING_DESIGN.md.
+
+- **Affected files:** New billing service
+- **Dependencies:** P3-8, P1-18
+- **Acceptance criteria:** Concurrent or repeated runs create each period once
+- **Estimate:** 30–50 hours
+- **Complexity:** High
+- **Risks:** Rounding and proration disputes
+
+### P3-11 Billing review and corrections
+
+Review UI for runs and drafts, finance notification, and corrections after off-hire.
+
+- **Affected files:** New billing pages, billing service
+- **Dependencies:** P3-10, P1-12
+- **Acceptance criteria:** Every line traces to agreement, item and period; no draft is finalized automatically
+- **Estimate:** 16–28 hours
+- **Complexity:** Medium
+- **Risks:** User error in bulk approval
