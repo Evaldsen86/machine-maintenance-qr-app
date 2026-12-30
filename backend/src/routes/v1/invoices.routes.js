@@ -11,6 +11,8 @@ const {
   sourceTraceParamSchema,
 } = require("../../validators/invoiceSchemas");
 const invoiceService = require("../../services/invoiceService");
+const uninvoicedOverviewService = require("../../services/uninvoicedOverviewService");
+const { delayBodySchema, sourceParamSchema } = require("../../validators/uninvoicedSchemas");
 const { z } = require("../../validators/common");
 
 const invoices = express.Router();
@@ -33,6 +35,24 @@ billing.get(
   asyncHandler(async (req, res) => {
     const data = await invoiceService.listUninvoiced(req.auth, req);
     res.json({ success: true, data });
+  })
+);
+
+billing.get(
+  "/uninvoiced-overview",
+  asyncHandler(async (req, res) => {
+    const data = await uninvoicedOverviewService.getOverview(req.auth, req);
+    res.json({ success: true, data });
+  })
+);
+
+billing.post(
+  "/uninvoiced/:sourceId/delay",
+  requireCapability("manageInvoices"),
+  validate({ params: sourceParamSchema, body: delayBodySchema }),
+  asyncHandler(async (req, res) => {
+    const data = await uninvoicedOverviewService.recordDelay(req.auth, req.params.sourceId, req.body, req);
+    res.status(201).json({ success: true, data });
   })
 );
 

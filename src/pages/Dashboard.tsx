@@ -31,6 +31,7 @@ import TechnicianTaskList from '@/components/dashboard/TechnicianTaskList';
 import ManagerOverview from '@/components/dashboard/ManagerOverview';
 import TaskDialog from '@/components/dashboard/TaskDialog';
 import OfferPanel from '@/components/dashboard/OfferPanel';
+import UninvoicedWorkWidget from '@/components/dashboard/UninvoicedWorkWidget';
 import { useAuth } from '@/hooks/useAuth';
 import { useMachines } from '@/hooks/useMachines';
 import QRScanner from '@/components/QRScanner';
@@ -283,6 +284,7 @@ const Dashboard = () => {
                     </CardContent>
                   </Card>
                   
+                  <UninvoicedWorkWidget canReadBilling={Boolean(user?.capabilities?.readInvoices)} />
                   <Card className="glass">
                     <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                       <CardTitle className="text-sm font-medium">

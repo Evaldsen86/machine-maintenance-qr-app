@@ -190,6 +190,8 @@ const serializeItem = (item, auth, extras = {}) => {
     reservedInDraft: remaining <= 0,
     source: serializeSource(item),
     invoices: extras.invoices || [],
+    approvedAt: item.approvedAt || null,
+    sourceKind: "billable_item",
   };
   if (canReadCost(auth) && item.unitCost != null) result.unitCost = moneyNumber(item.unitCost);
   if (reserved) result.reservedInDraft = true;
@@ -794,11 +796,10 @@ const getInvoice = async (auth, id, req) => {
   return serializeInvoice(await loadInvoice(auth.companyId, id), auth);
 };
 
-const listUninvoiced = async (auth, req) => {
-  requireRead(auth);
-  await syncCompanyBillableItems(auth.companyId, auth, req);
+const listOpenUninvoicedSources = async (companyId, auth, req) => {
+  await syncCompanyBillableItems(companyId, auth, req);
   const items = await prisma.billableItem.findMany({
-    where: { companyId: auth.companyId, voidedAt: null, writtenOffAt: null },
+    where: { companyId, voidedAt: null, writtenOffAt: null },
     include: {
       customer: true,
       timeEntry: { include: { invoiceTimeLines: { where: { deletedAt: null }, include: { invoice: true } } } },
@@ -813,22 +814,22 @@ const listUninvoiced = async (auth, req) => {
     if (remainingQuantity(item) <= 0) continue;
     if (item.timeEntryId && !item.adjustmentId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) continue;
     if (item.timeEntryId && !item.adjustmentId && Number(item.timeEntry?.billableMinutes || 0) <= 0) continue;
-    if (await sourceUnavailable(prisma, auth.companyId, item)) continue;
-    const invoices = await invoicesForItem(auth.companyId, item.id);
+    if (await sourceUnavailable(prisma, companyId, item)) continue;
+    const invoices = await invoicesForItem(companyId, item.id);
     open.push(serializeItem(item, auth, { invoices }));
   }
 
   const sales = await prisma.inventorySaleLine.findMany({
-    where: { companyId: auth.companyId, stockMovementId: { not: null } },
+    where: { companyId, stockMovementId: { not: null } },
     include: { inventoryPart: true },
     orderBy: { occurredAt: "asc" },
   });
   for (const sale of sales) {
-    const movement = await movementForSale(prisma, auth.companyId, sale);
+    const movement = await movementForSale(prisma, companyId, sale);
     if (!movement) continue;
     if (qty(sale.quantity) !== qty(Math.abs(Number(movement.quantityDelta || 0)))) continue;
     const existing = await prisma.billableItem.findFirst({
-      where: { companyId: auth.companyId, stockMovementId: movement.id, voidedAt: null },
+      where: { companyId, stockMovementId: movement.id, voidedAt: null },
       include: { allocations: { where: { releasedAt: null } } },
     });
     if (existing && remainingQuantity(existing) <= 0) continue;
@@ -856,9 +857,16 @@ const listUninvoiced = async (auth, req) => {
         movementSourceId: movement.sourceId || null,
       },
       invoices: [],
+      approvedAt: sale.occurredAt || null,
+      sourceKind: "sale_line",
     });
   }
   return open;
+};
+
+const listUninvoiced = async (auth, req) => {
+  requireRead(auth);
+  return listOpenUninvoicedSources(auth.companyId, auth, req);
 };
 
 const createDraft = async (auth, body, req) => {
@@ -1493,6 +1501,7 @@ module.exports = {
   listInvoices,
   getInvoice,
   listUninvoiced,
+  listOpenUninvoicedSources,
   createDraft,
   createDraftFromSale,
   patchDraft,
