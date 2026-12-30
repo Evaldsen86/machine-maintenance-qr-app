@@ -76,7 +76,10 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
   const navigate = useNavigate();
   const { machines, addTask: addTaskFromHook } = useMachines();
   const addTask = addTaskProp ?? addTaskFromHook;
-  const { parts: inventoryParts, decreaseQuantity } = useInventory();
+  const { parts: inventoryParts, consumeOfferParts } = useInventory();
+  const savingOfferRef = useRef(false);
+  const pendingOfferIdRef = useRef(`offer-${Date.now()}`);
+  const [savingOffer, setSavingOffer] = useState(false);
   const { addInvoice, invoices } = useInvoices();
   const [offers, setOffersState] = useState<Offer[]>(() => {
     try {
@@ -135,6 +138,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
 
   const openEditDialog = (offer: Offer) => {
     const migrated = migrateOffer(offer);
+    pendingOfferIdRef.current = migrated.id;
     setEditingOffer(migrated);
     setCustomerName(migrated.customerName);
     setTitle(migrated.title);
@@ -207,7 +211,11 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     setItems(prev => prev.filter((_, i) => i !== index));
   };
 
-  const handleSaveOffer = () => {
+  const handleSaveOffer = async () => {
+    if (savingOfferRef.current) return;
+    savingOfferRef.current = true;
+    setSavingOffer(true);
+    try {
     const validItems = items.filter(i => i.description.trim());
     if (!customerName.trim() || !title.trim()) {
       toast({
@@ -231,6 +239,35 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     const machine = machineId ? machines.find(m => m.id === machineId) : undefined;
 
     const justAccepted = status === 'accepted' && (!editingOffer || editingOffer.status !== 'accepted');
+    const offerId = editingOffer?.id || pendingOfferIdRef.current;
+
+    if (justAccepted) {
+      const offerParts = validParts.filter(p => p.inventoryPartId);
+      if (offerParts.length > 0) {
+        try {
+          await consumeOfferParts(
+            offerId,
+            offerParts.map((p) => ({
+              inventoryPartId: p.inventoryPartId as string,
+              quantity: p.quantity,
+              unitSalePrice: p.unitPrice,
+              lineTotal: p.totalPrice ?? p.quantity * p.unitPrice,
+              partName: p.name,
+              partNumber: p.partNumber,
+              offerId,
+            }))
+          );
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : 'Serveren trak ikke reservedelen fra lageret.';
+          toast({
+            variant: "destructive",
+            title: "Tilbuddet blev ikke accepteret",
+            description: detail,
+          });
+          return;
+        }
+      }
+    }
 
     if (editingOffer) {
       const updated: Offer = {
@@ -248,23 +285,10 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
         parts: validParts.map((p, idx) => ({ ...p, id: p.id || `op-${idx}` })),
       };
       setOffers(prev => prev.map(o => o.id === editingOffer.id ? updated : o));
-      if (justAccepted) {
-        validParts.forEach(p => {
-          if (p.inventoryPartId) {
-            decreaseQuantity(p.inventoryPartId, p.quantity, {
-              unitSalePrice: p.unitPrice,
-              lineTotal: p.totalPrice ?? p.quantity * p.unitPrice,
-              partName: p.name,
-              partNumber: p.partNumber,
-              offerId: updated.id,
-            });
-          }
-        });
-      }
       toast({ title: "Tilbud opdateret", description: `Tilbuddet til ${updated.customerName} er gemt.` });
     } else {
       const newOffer: Offer = {
-        id: `offer-${Date.now()}`,
+        id: offerId,
         offerNumber: getNextOfferNumber(offers),
         title: title.trim(),
         customerName: customerName.trim(),
@@ -279,27 +303,20 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
         parts: validParts.map((p, idx) => ({ ...p, id: p.id || `op-${idx}` })),
       };
       setOffers(prev => [newOffer, ...prev]);
-      if (justAccepted) {
-        validParts.forEach(p => {
-          if (p.inventoryPartId) {
-            decreaseQuantity(p.inventoryPartId, p.quantity, {
-              unitSalePrice: p.unitPrice,
-              lineTotal: p.totalPrice ?? p.quantity * p.unitPrice,
-              partName: p.name,
-              partNumber: p.partNumber,
-              offerId: newOffer.id,
-            });
-          }
-        });
-      }
       toast({ title: "Tilbud oprettet", description: `Tilbuddet til ${newOffer.customerName} er gemt.` });
     }
 
     resetForm();
     setShowEditDialog(false);
+    pendingOfferIdRef.current = `offer-${Date.now()}`;
+    } finally {
+      savingOfferRef.current = false;
+      setSavingOffer(false);
+    }
   };
 
   const handleAddOffer = () => {
+    pendingOfferIdRef.current = `offer-${Date.now()}`;
     setEditingOffer(null);
     resetForm();
     setItems([{ id: `item-${Date.now()}`, description: '', quantity: 1, unitPrice: 0, totalPrice: 0 }]);
@@ -786,7 +803,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
             <Button variant="outline" onClick={() => { setShowEditDialog(false); resetForm(); }}>
               Annuller
             </Button>
-            <Button onClick={handleSaveOffer}>
+            <Button onClick={handleSaveOffer} disabled={savingOffer}>
               {editingOffer ? 'Gem ændringer' : 'Opret tilbud'}
             </Button>
           </DialogFooter>

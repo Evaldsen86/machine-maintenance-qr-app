@@ -14,10 +14,11 @@ import { toast } from "@/components/ui/use-toast";
 import { Upload, FileSpreadsheet } from 'lucide-react';
 import { InventoryPart } from '@/types';
 import { saleFromPurchaseAndMargin } from '@/utils/inventoryCalculations';
+import { detectCsvDelimiter, parseDanishNumberOrZero } from '@/utils/danishNumber';
 
 const BATCH_SIZE = 5000;
 
-const parseCsvLine = (line: string): string[] => {
+const parseCsvLine = (line: string, delimiter: ',' | ';' = ','): string[] => {
   const result: string[] = [];
   let current = '';
   let inQuotes = false;
@@ -25,7 +26,7 @@ const parseCsvLine = (line: string): string[] => {
     const c = line[i];
     if (c === '"') {
       inQuotes = !inQuotes;
-    } else if ((c === ',' && !inQuotes) || c === ';') {
+    } else if (!inQuotes && (c === delimiter || (delimiter === ',' && c === ';'))) {
       result.push(current.trim());
       current = '';
     } else {
@@ -65,7 +66,7 @@ const InventoryImport: React.FC<InventoryImportProps> = ({ onImport }) => {
     const reader = new FileReader();
     reader.onload = () => {
       const text = (reader.result as string).split('\n')[0] || '';
-      const cols = parseCsvLine(text);
+      const cols = parseCsvLine(text, detectCsvDelimiter(text));
       setHeaders(cols);
       const map: Record<string, string> = {};
       cols.forEach((h, i) => {
@@ -95,7 +96,8 @@ const InventoryImport: React.FC<InventoryImportProps> = ({ onImport }) => {
       const lines = text.split(/\r?\n/).filter(l => l.trim());
       const headerLine = lines[0];
       const dataLines = lines.slice(1);
-      const headerCols = parseCsvLine(headerLine);
+      const delimiter = detectCsvDelimiter(headerLine);
+      const headerCols = parseCsvLine(headerLine, delimiter);
 
       const parts: InventoryPart[] = [];
       const getValByField = (row: string[], field: string) => {
@@ -106,7 +108,7 @@ const InventoryImport: React.FC<InventoryImportProps> = ({ onImport }) => {
       };
 
       for (let i = 0; i < dataLines.length; i++) {
-        const row = parseCsvLine(dataLines[i]);
+        const row = parseCsvLine(dataLines[i], delimiter);
         let name = getValByField(row, 'name');
         let partNumber = getValByField(row, 'partNumber');
         if (!name && !partNumber) {
@@ -115,12 +117,12 @@ const InventoryImport: React.FC<InventoryImportProps> = ({ onImport }) => {
         }
         if (!name && !partNumber) continue;
 
-        const quantity = parseFloat(getValByField(row, 'quantity') || '0') || 0;
-        const minQuantity = parseFloat(getValByField(row, 'minQuantity') || '0') || 0;
-        const purchasePrice = parseFloat(getValByField(row, 'purchasePrice') || '0') || 0;
-        const marginPercent = parseFloat(getValByField(row, 'marginPercent') || '0') || 0;
+        const quantity = parseDanishNumberOrZero(getValByField(row, 'quantity') || '0');
+        const minQuantity = parseDanishNumberOrZero(getValByField(row, 'minQuantity') || '0');
+        const purchasePrice = parseDanishNumberOrZero(getValByField(row, 'purchasePrice') || '0');
+        const marginPercent = parseDanishNumberOrZero(getValByField(row, 'marginPercent') || '0');
         const unitPriceRaw = getValByField(row, 'unitPrice');
-        let unitPrice = parseFloat(unitPriceRaw || '0') || 0;
+        let unitPrice = parseDanishNumberOrZero(unitPriceRaw || '0');
         if (unitPrice === 0 && purchasePrice > 0) {
           unitPrice = saleFromPurchaseAndMargin(purchasePrice, marginPercent);
         }

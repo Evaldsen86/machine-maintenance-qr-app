@@ -26,6 +26,7 @@ const stopTimeEntryBodySchema = z.object({
   description: z.string().max(5000).optional(),
   technicianNotes: z.string().max(5000).optional(),
   parts: z.array(timeEntryPartSchema).max(200).optional(),
+  partsRevision: z.number().int().positive().max(1_000_000_000).optional(),
 });
 
 const patchTimeEntryBodySchema = z
@@ -39,6 +40,7 @@ const patchTimeEntryBodySchema = z
     machineId: uuid.optional().nullable(),
     taskId: uuid.optional().nullable(),
     parts: z.array(timeEntryPartSchema).max(200).optional(),
+    partsRevision: z.number().int().positive().max(1_000_000_000).optional(),
   })
   .refine((data) => Object.keys(data).length > 0, { message: "At least one field required" });
 

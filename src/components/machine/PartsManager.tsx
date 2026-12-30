@@ -73,7 +73,7 @@ const PartsManager: React.FC<PartsManagerProps> = ({ parts, onPartsChange, machi
       .reduce((sum, p) => sum + p.quantity, 0);
 
   const getAvailableQuantity = (invPart: InventoryPart) =>
-    Math.max(0, invPart.quantity - getUsedQuantity(invPart.id));
+    Math.max(0, (invPart.availableQuantity ?? invPart.quantity) - getUsedQuantity(invPart.id));
 
   const handleSelectInventoryPart = (invPart: InventoryPart) => {
     setSelectedInventoryPart(invPart);

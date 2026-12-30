@@ -19,6 +19,7 @@ const {
 } = require("../utils/timeEntryStatus");
 const { snapshotRatesForApproval } = require("./rateService");
 const { capabilitiesFor } = require("../utils/accessControl");
+const { applyTimeEntryPartDelta } = require("./inventoryService");
 
 const tenantWhere = (companyId, extra = {}) => ({
   companyId,
@@ -135,27 +136,53 @@ const serializePartRow = (row) => ({
   totalPrice: Number(row.lineTotal),
 });
 
-const replaceTimeEntryParts = async (tx, companyId, timeEntryId, parts) => {
-  if (parts === undefined) return;
-  await tx.timeEntryPart.updateMany({
+const loadActiveParts = (tx, companyId, timeEntryId) =>
+  tx.timeEntryPart.findMany({
     where: tenantWhere(companyId, { timeEntryId }),
+  });
+
+const partsRevisionOf = (entry) => {
+  const meta = entry?.metadata && typeof entry.metadata === "object" && !Array.isArray(entry.metadata) ? entry.metadata : {};
+  const revision = Number(meta.partsRevision);
+  return Number.isFinite(revision) ? revision : 0;
+};
+
+const replaceTimeEntryParts = async (tx, auth, timeEntryId, parts, partsRevision) => {
+  if (parts === undefined) return;
+  const current = await tx.timeEntry.findFirst({
+    where: tenantWhere(auth.companyId, { id: timeEntryId }),
+    select: { metadata: true },
+  });
+  if (partsRevision != null && partsRevision <= partsRevisionOf(current)) return;
+  const before = await loadActiveParts(tx, auth.companyId, timeEntryId);
+  await tx.timeEntryPart.updateMany({
+    where: tenantWhere(auth.companyId, { timeEntryId }),
     data: { deletedAt: new Date() },
   });
-  if (!parts?.length) return;
-  for (const part of parts) {
-    const quantity = part.quantity ?? 1;
-    const unitPrice = part.unitPrice ?? 0;
-    await tx.timeEntryPart.create({
-      data: {
-        companyId,
-        timeEntryId,
-        inventoryPartId: part.inventoryPartId || null,
-        name: part.name,
-        partNumber: part.partNumber || null,
-        quantity,
-        unitPrice,
-        lineTotal: quantity * unitPrice,
-      },
+  if (parts?.length) {
+    for (const part of parts) {
+      const quantity = part.quantity ?? 1;
+      const unitPrice = part.unitPrice ?? 0;
+      await tx.timeEntryPart.create({
+        data: {
+          companyId: auth.companyId,
+          timeEntryId,
+          inventoryPartId: part.inventoryPartId || null,
+          name: part.name,
+          partNumber: part.partNumber || null,
+          quantity,
+          unitPrice,
+          lineTotal: quantity * unitPrice,
+        },
+      });
+    }
+  }
+  await applyTimeEntryPartDelta(tx, auth, timeEntryId, before, parts || []);
+  if (partsRevision != null) {
+    const meta = current?.metadata && typeof current.metadata === "object" && !Array.isArray(current.metadata) ? current.metadata : {};
+    await tx.timeEntry.update({
+      where: { id: timeEntryId },
+      data: { metadata: { ...meta, partsRevision } },
     });
   }
 };
@@ -169,6 +196,7 @@ const enrichSerializedEntry = (entry, auth) => {
     ...serialized,
     machineName,
     parts,
+    partsRevision: partsRevisionOf(entry),
     userName: entry.user?.fullName || null,
     archivedBy: entry.archivedBy?.fullName || null,
     hourlyRateCustomer: moneyNumber(serialized.hourlyRateCustomer),
@@ -360,11 +388,14 @@ const stopTimer = async (auth, id, body, req) => {
       ...auditCtx(req),
     });
 
-    await replaceTimeEntryParts(tx, auth.companyId, id, body.parts);
+    await replaceTimeEntryParts(tx, auth, id, body.parts, body.partsRevision);
 
     await resolveForEntry(tx, row);
 
-    return row;
+    return tx.timeEntry.findFirst({
+      where: tenantWhere(auth.companyId, { id }),
+      include: ENTRY_INCLUDE,
+    });
   });
 
   return enrichSerializedEntry(updated, auth);
@@ -649,14 +680,17 @@ const patchTimeEntry = async (auth, id, body, req) => {
   }
 
   const updated = await prisma.$transaction(async (tx) => {
+    const editable = { approvalStatus: { in: ["draft", "running", "correction_requested"] } };
+    // Prisma updateMany with an empty data object matches no rows. A parts-only
+    // patch still has to lock the editable entry before stock is rewritten.
     const row = await conditionalUpdate(tx, {
       id,
       companyId: auth.companyId,
-      where: { approvalStatus: { in: ["draft", "running", "correction_requested"] } },
-      data,
+      where: editable,
+      data: Object.keys(data).length ? data : { updatedAt: new Date() },
     });
 
-    await replaceTimeEntryParts(tx, auth.companyId, id, body.parts);
+    await replaceTimeEntryParts(tx, auth, id, body.parts, body.partsRevision);
 
     await recordAuditLog({
       tx,
@@ -673,7 +707,10 @@ const patchTimeEntry = async (auth, id, body, req) => {
 
     await resolveForEntry(tx, row);
 
-    return row;
+    return tx.timeEntry.findFirst({
+      where: tenantWhere(auth.companyId, { id }),
+      include: ENTRY_INCLUDE,
+    });
   });
 
   return enrichSerializedEntry(updated, auth);
@@ -961,7 +998,7 @@ const createManualTimeEntry = async (auth, body, req) => {
       include: ENTRY_INCLUDE,
     });
 
-    await replaceTimeEntryParts(tx, auth.companyId, created.id, body.parts);
+    await replaceTimeEntryParts(tx, auth, created.id, body.parts);
 
     await recordAuditLog({
       tx,
@@ -1120,10 +1157,12 @@ const deleteTimeEntry = async (auth, id, req) => {
       });
     }
 
+    const beforeParts = await loadActiveParts(tx, auth.companyId, id);
     await tx.timeEntryPart.updateMany({
       where: tenantWhere(auth.companyId, { timeEntryId: id }),
       data: { deletedAt: new Date() },
     });
+    await applyTimeEntryPartDelta(tx, auth, id, beforeParts, []);
 
     await recordAuditLog({
       tx,

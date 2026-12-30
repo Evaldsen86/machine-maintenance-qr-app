@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Task, Machine, TimeEntry, Invoice, InvoiceItem, Part } from '@/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from "@/components/ui/button";
@@ -50,6 +50,7 @@ import {
   patchTimeEntryOnApi,
   type ApiTimeEntryRow,
 } from '@/utils/timeEntryUtils';
+import { applyTaskPartsPoll } from '@/utils/taskPartsPoll';
 
 interface TaskWorkflowProps {
   task: Task;
@@ -77,6 +78,13 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
   const [customerName, setCustomerName] = useState(task.customerName || '');
   const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
   const [partsUsed, setPartsUsed] = useState<Part[]>([]);
+  const partsRevisionRef = useRef(0);
+  const partsPatchChainRef = useRef(Promise.resolve());
+  const partsPatchReadyRef = useRef(false);
+  const stoppingPartsRef = useRef(false);
+  const activeEntryIdRef = useRef<string | null>(null);
+  const partsUsedRef = useRef<Part[]>([]);
+  partsUsedRef.current = partsUsed;
 
   // Update state when task prop changes
   useEffect(() => {
@@ -96,10 +104,22 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     setActiveTimeEntries(activeEntries);
     const myActiveEntry = activeEntries.find((entry: TimeEntry) => entry.userId === user?.id);
     if (myActiveEntry) {
+      const nextParts = applyTaskPartsPoll({
+        localEntryId: activeEntryIdRef.current,
+        localParts: partsUsedRef.current,
+        localRevision: partsRevisionRef.current,
+        polledEntryId: myActiveEntry.id,
+        polledParts: myActiveEntry.partsUsed || [],
+        polledRevision: myActiveEntry.partsRevision || 0,
+      });
+      activeEntryIdRef.current = myActiveEntry.id;
       setCurrentTimeEntry(myActiveEntry);
       setIsWorking(true);
-      setPartsUsed(myActiveEntry.partsUsed || []);
+      if (nextParts.parts !== partsUsedRef.current) {
+        setPartsUsed(nextParts.parts);
+      }
     } else {
+      activeEntryIdRef.current = null;
       setCurrentTimeEntry(null);
       setIsWorking(false);
     }
@@ -171,6 +191,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
           description: `Arbejde på: ${task.title}`,
         });
         const mapped = mapApiTimeEntryToUi(started, machine.id);
+        activeEntryIdRef.current = mapped.id;
         setCurrentTimeEntry(mapped);
         setIsWorking(true);
         setPartsUsed([]);
@@ -201,6 +222,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       partsUsed: []
     };
 
+    activeEntryIdRef.current = newTimeEntry.id;
     setCurrentTimeEntry(newTimeEntry);
     setIsWorking(true);
     setPartsUsed([]);
@@ -228,12 +250,16 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
 
   if (isApiConfigured()) {
       try {
+        stoppingPartsRef.current = true;
+        await partsPatchChainRef.current;
+        partsRevisionRef.current += 1;
         const stopped = await api<ApiTimeEntryRow>(
           `/time-entries/${currentTimeEntry.id}/stop`,
           'POST',
           {
             description: currentTimeEntry.description,
             technicianNotes: currentTimeEntry.notes,
+            partsRevision: partsRevisionRef.current,
             parts: partsUsed.map((p) => ({
               inventoryPartId: p.inventoryPartId || null,
               name: p.name,
@@ -247,6 +273,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
         if (minutes > 0) {
           await api(`/time-entries/${currentTimeEntry.id}/submit`, 'POST', {});
         }
+        activeEntryIdRef.current = null;
         setCurrentTimeEntry(null);
         setIsWorking(false);
         const updatedTask: Task = { ...task, status: 'completed' };
@@ -259,6 +286,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
               : `Arbejde på ${task.title} er stoppet, men tiden blev ikke indsendt (under ét minut).`,
         });
       } catch (error) {
+        stoppingPartsRef.current = false;
         toast({
           variant: 'destructive',
           title: 'Tiden blev ikke gemt',
@@ -297,6 +325,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       return;
     }
 
+    activeEntryIdRef.current = null;
     setCurrentTimeEntry(null);
     setIsWorking(false);
 
@@ -341,18 +370,43 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     });
   };
 
+  useEffect(() => {
+    partsPatchReadyRef.current = false;
+    partsRevisionRef.current = Number(currentTimeEntry?.partsRevision) || 0;
+    stoppingPartsRef.current = false;
+    partsPatchChainRef.current = Promise.resolve();
+  }, [currentTimeEntry?.id]);
+
   // Update parts in current time entry
   useEffect(() => {
     if (currentTimeEntry && isWorking && isApiConfigured()) {
-      patchTimeEntryOnApi(currentTimeEntry.id, {
-        parts: partsUsed.map((p) => ({
-          inventoryPartId: p.inventoryPartId || null,
-          name: p.name,
-          partNumber: p.partNumber,
-          quantity: p.quantity,
-          unitPrice: p.unitPrice,
-        })),
-      }).catch(() => undefined);
+      if (!partsPatchReadyRef.current) {
+        partsPatchReadyRef.current = true;
+        return;
+      }
+      if (stoppingPartsRef.current) return;
+      partsRevisionRef.current += 1;
+      const revision = partsRevisionRef.current;
+      const entryId = currentTimeEntry.id;
+      const parts = partsUsed.map((p) => ({
+        inventoryPartId: p.inventoryPartId || null,
+        name: p.name,
+        partNumber: p.partNumber,
+        quantity: p.quantity,
+        unitPrice: p.unitPrice,
+      }));
+      partsPatchChainRef.current = partsPatchChainRef.current.then(async () => {
+        if (stoppingPartsRef.current || revision !== partsRevisionRef.current) return;
+        try {
+          await patchTimeEntryOnApi(entryId, { parts, partsRevision: revision });
+        } catch (error) {
+          toast({
+            variant: 'destructive',
+            title: 'Reservedelene blev ikke gemt',
+            description: error instanceof Error ? error.message : 'Serveren gemte ikke reservedelene.',
+          });
+        }
+      });
       return;
     }
     if (currentTimeEntry && isWorking) {
@@ -623,7 +677,10 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
             {(hasPermission('mechanic') || hasPermission('technician') || hasPermission('admin') || hasPermission('blacksmith')) && (
               <PartsManager
                 parts={partsUsed}
-                onPartsChange={setPartsUsed}
+                onPartsChange={(nextParts) => {
+                  partsUsedRef.current = nextParts;
+                  setPartsUsed(nextParts);
+                }}
                 machineId={machine.id}
               />
             )}
