@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,7 +21,10 @@ import {
   getStatusVariant,
   loadArchivedTimeEntries,
   restoreTimeEntry,
+  fetchArchivedTimeEntriesFromApi,
+  unarchiveTimeEntryOnApi,
 } from '@/utils/timeEntryUtils';
+import { isApiConfigured } from '@/lib/apiClient';
 
 interface TimeEntryArchiveProps {
   onRefresh: () => void;
@@ -29,14 +32,30 @@ interface TimeEntryArchiveProps {
 
 const TimeEntryArchive: React.FC<TimeEntryArchiveProps> = ({ onRefresh }) => {
   const { user, hasPermission } = useAuth();
+  const apiMode = isApiConfigured();
   const isLeaderOrAdmin = hasPermission('admin') || hasPermission('leader');
   const [search, setSearch] = useState('');
-  const [archived, setArchived] = useState<TimeEntryWithMachine[]>(() => loadArchivedTimeEntries());
+  const [archived, setArchived] = useState<TimeEntryWithMachine[]>(() =>
+    apiMode ? [] : loadArchivedTimeEntries()
+  );
 
   const refreshArchive = () => {
+    if (apiMode) {
+      fetchArchivedTimeEntriesFromApi()
+        .then(setArchived)
+        .catch(() => setArchived([]))
+        .finally(() => onRefresh());
+      return;
+    }
     setArchived(loadArchivedTimeEntries());
     onRefresh();
   };
+
+  useEffect(() => {
+    if (apiMode) {
+      fetchArchivedTimeEntriesFromApi().then(setArchived).catch(() => setArchived([]));
+    }
+  }, [apiMode]);
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -53,7 +72,21 @@ const TimeEntryArchive: React.FC<TimeEntryArchiveProps> = ({ onRefresh }) => {
     );
   }, [archived, search, isLeaderOrAdmin, user]);
 
-  const handleRestore = (entry: TimeEntryWithMachine) => {
+  const handleRestore = async (entry: TimeEntryWithMachine) => {
+    if (apiMode) {
+      try {
+        await unarchiveTimeEntryOnApi(entry.id);
+        refreshArchive();
+        toast({ title: 'Gendannet', description: 'Tidsregistreringen er flyttet tilbage til oversigten.' });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Gendannelse fejlede',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke gendannelsen.',
+        });
+      }
+      return;
+    }
     restoreTimeEntry(entry);
     refreshArchive();
     toast({ title: 'Gendannet', description: 'Tidsregistreringen er flyttet tilbage til oversigten.' });

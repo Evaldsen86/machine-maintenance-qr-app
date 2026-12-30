@@ -1,18 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { api, ServerTimeEntry } from '@/lib/publicQr';
-
-const STATUS: Record<string, string> = {
-  draft: 'Kladde',
-  active: 'Aktiv',
-  submitted: 'Indsendt',
-  approved: 'Godkendt',
-  rejected: 'Afvist',
-  correction_requested: 'Rettelse ønsket',
-  exported_to_payroll: 'Sendt til løn',
-  invoiced: 'Faktureret',
-  archived: 'Arkiveret',
-};
+import { api } from '@/lib/publicQr';
+import {
+  ApiTimeEntryRow,
+  getApiTimeEntryHistoryStatusLabel,
+} from '@/utils/timeEntryUtils';
 
 const MachineTimeEntryHistory = ({
   machineId,
@@ -23,12 +15,12 @@ const MachineTimeEntryHistory = ({
   readAllTimeEntries: boolean;
   refreshKey?: number;
 }) => {
-  const [entries, setEntries] = useState<ServerTimeEntry[] | null>(null);
+  const [entries, setEntries] = useState<ApiTimeEntryRow[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setEntries(null);
-    api<ServerTimeEntry[]>(`/machines/${encodeURIComponent(machineId)}/time-entries`)
+    api<ApiTimeEntryRow[]>(`/machines/${encodeURIComponent(machineId)}/time-entries`)
       .then((rows) => {
         if (!cancelled) setEntries(rows);
       })
@@ -53,7 +45,7 @@ const MachineTimeEntryHistory = ({
             <li key={entry.id} className="py-2">
               <p className="font-medium">{entry.description || 'Uden beskrivelse'}</p>
               <p className="text-muted-foreground">
-                {new Date(entry.startTime).toLocaleDateString('da-DK')} · {entry.user?.fullName} · {entry.durationMinutes ?? 0} min · {STATUS[entry.status] || entry.status}
+                {new Date(entry.startTime).toLocaleDateString('da-DK')} · {entry.user?.fullName} · {entry.durationMinutes ?? 0} min · {getApiTimeEntryHistoryStatusLabel(entry)}
               </p>
             </li>
           ))}

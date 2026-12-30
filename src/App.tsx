@@ -111,6 +111,11 @@ const ServerRoutes = () => {
           <ChangePassword />
         </ProtectedRoute>
       } />
+      <Route path="/tidsregistrering" element={
+        <ProtectedRoute>
+          <TimeRegistration />
+        </ProtectedRoute>
+      } />
       <Route path="*" element={<ProtectedRoute><Navigate to="/dashboard" replace /></ProtectedRoute>} />
     </Routes>
   );

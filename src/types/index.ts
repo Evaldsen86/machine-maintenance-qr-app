@@ -303,13 +303,16 @@ export interface NotificationSettings {
 export interface TimeEntry {
   id: string;
   machineId: string;
+  taskId?: string;
   userId: string;
   userName: string;
   startTime: string;
   endTime?: string;
   duration?: number; // in minutes
   description: string;
-  status: 'active' | 'completed' | 'approved' | 'rejected';
+  status: 'active' | 'draft' | 'completed' | 'approved' | 'rejected';
+  /** Set when loaded from API; drives submit vs approve workflow. */
+  approvalStatus?: string;
   equipmentType: EquipmentType;
   partsUsed?: Part[];
   approvedBy?: string;

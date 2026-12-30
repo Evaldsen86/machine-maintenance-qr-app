@@ -44,6 +44,12 @@ import {
   isTaskAssignedToCurrentUser,
   taskHasAssignees,
 } from '@/utils/taskAssignees';
+import { api } from '@/lib/publicQr';
+import {
+  mapApiTimeEntryToUi,
+  patchTimeEntryOnApi,
+  type ApiTimeEntryRow,
+} from '@/utils/timeEntryUtils';
 
 interface TaskWorkflowProps {
   task: Task;
@@ -79,42 +85,58 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     setCustomerName(task.customerName || '');
   }, [task.hourlyRate, task.estimatedHours, task.customerName]);
 
+  const taskEntryMatches = (entry: TimeEntry) =>
+    entry.taskId === task.id ||
+    entry.description.includes(task.title) ||
+    entry.id === task.timeEntryId;
+
+  const applyTaskEntries = (taskEntries: TimeEntry[]) => {
+    setTimeEntries(taskEntries);
+    const activeEntries = taskEntries.filter((entry: TimeEntry) => entry.status === 'active');
+    setActiveTimeEntries(activeEntries);
+    const myActiveEntry = activeEntries.find((entry: TimeEntry) => entry.userId === user?.id);
+    if (myActiveEntry) {
+      setCurrentTimeEntry(myActiveEntry);
+      setIsWorking(true);
+      setPartsUsed(myActiveEntry.partsUsed || []);
+    } else {
+      setCurrentTimeEntry(null);
+      setIsWorking(false);
+    }
+  };
+
   // Load time entries for this task
   useEffect(() => {
-    const loadTimeEntries = () => {
+    const loadTimeEntries = async () => {
+      if (isApiConfigured()) {
+        try {
+          const rows = await api<ApiTimeEntryRow[]>(
+            `/tasks/${encodeURIComponent(task.id)}/time-entries`
+          );
+          const mapped = rows
+            .map((row) => mapApiTimeEntryToUi(row, machine.id))
+            .filter(taskEntryMatches);
+          applyTaskEntries(mapped);
+        } catch (error) {
+          console.error('Error loading task time entries:', error);
+        }
+        return;
+      }
       try {
         const storedEntries = localStorage.getItem(`time_entries_${machine.id}`);
         if (storedEntries) {
           const entries = JSON.parse(storedEntries);
-          const taskEntries = entries.filter((entry: TimeEntry) => 
-            entry.description.includes(task.title) || entry.id === task.timeEntryId
-          );
-          setTimeEntries(taskEntries);
-          
-          // Find ALL active entries for this task (multiple people can work)
-          const activeEntries = taskEntries.filter((entry: TimeEntry) => entry.status === 'active');
-          setActiveTimeEntries(activeEntries);
-          
-          // Find active entry for current user
-          const myActiveEntry = activeEntries.find((entry: TimeEntry) => entry.userId === user?.id);
-          if (myActiveEntry) {
-            setCurrentTimeEntry(myActiveEntry);
-            setIsWorking(true);
-            setPartsUsed(myActiveEntry.partsUsed || []);
-          } else {
-            setCurrentTimeEntry(null);
-            setIsWorking(false);
-          }
+          const taskEntries = entries.filter((entry: TimeEntry) => taskEntryMatches(entry));
+          applyTaskEntries(taskEntries);
         }
       } catch (error) {
         console.error("Error loading time entries:", error);
       }
     };
-    
+
     loadTimeEntries();
-    
-    // Refresh active entries periodically
-    const interval = setInterval(loadTimeEntries, 5000); // Update every 5 seconds
+
+    const interval = setInterval(loadTimeEntries, isApiConfigured() ? 15_000 : 5000);
     return () => clearInterval(interval);
   }, [machine.id, task.id, task.timeEntryId, task.title, user?.id]);
 
@@ -141,10 +163,29 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     }
 
     if (isApiConfigured()) {
-      toast({
-        title: "Opgave startet",
-        description: "Status er gemt. Tiden registreres på maskinsiden.",
-      });
+      try {
+        const started = await api<ApiTimeEntryRow>('/time-entries/start', 'POST', {
+          machineId: machine.id,
+          taskId: task.id,
+          equipmentType: task.equipmentType,
+          description: `Arbejde på: ${task.title}`,
+        });
+        const mapped = mapApiTimeEntryToUi(started, machine.id);
+        setCurrentTimeEntry(mapped);
+        setIsWorking(true);
+        setPartsUsed([]);
+        applyTaskEntries([mapped, ...timeEntries.filter((e) => e.id !== mapped.id)]);
+        toast({
+          title: "Arbejde startet",
+          description: `Du har nu startet arbejde på: ${task.title}`,
+        });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Tiden blev ikke startet',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke starten.',
+        });
+      }
       return;
     }
 
@@ -183,8 +224,51 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
   };
 
   const stopWorking = async () => {
-    if (refuseUnsavedApiTaskWrite()) return;
     if (!currentTimeEntry) return;
+
+  if (isApiConfigured()) {
+      try {
+        const stopped = await api<ApiTimeEntryRow>(
+          `/time-entries/${currentTimeEntry.id}/stop`,
+          'POST',
+          {
+            description: currentTimeEntry.description,
+            technicianNotes: currentTimeEntry.notes,
+            parts: partsUsed.map((p) => ({
+              inventoryPartId: p.inventoryPartId || null,
+              name: p.name,
+              partNumber: p.partNumber,
+              quantity: p.quantity,
+              unitPrice: p.unitPrice,
+            })),
+          }
+        );
+        const minutes = stopped.durationMinutes ?? 0;
+        if (minutes > 0) {
+          await api(`/time-entries/${currentTimeEntry.id}/submit`, 'POST', {});
+        }
+        setCurrentTimeEntry(null);
+        setIsWorking(false);
+        const updatedTask: Task = { ...task, status: 'completed' };
+        if ((await onTaskUpdate(updatedTask)) === false) return;
+        toast({
+          title: 'Arbejde afsluttet',
+          description:
+            minutes > 0
+              ? `Arbejde på ${task.title} er afsluttet. Tid: ${formatDuration(minutes)}`
+              : `Arbejde på ${task.title} er stoppet, men tiden blev ikke indsendt (under ét minut).`,
+        });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Tiden blev ikke gemt',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke stopet.',
+        });
+      }
+      return;
+    }
+
+    if (refuseUnsavedApiTaskWrite()) return;
 
     const endTime = new Date();
     const startTime = new Date(currentTimeEntry.startTime);
@@ -259,6 +343,18 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
 
   // Update parts in current time entry
   useEffect(() => {
+    if (currentTimeEntry && isWorking && isApiConfigured()) {
+      patchTimeEntryOnApi(currentTimeEntry.id, {
+        parts: partsUsed.map((p) => ({
+          inventoryPartId: p.inventoryPartId || null,
+          name: p.name,
+          partNumber: p.partNumber,
+          quantity: p.quantity,
+          unitPrice: p.unitPrice,
+        })),
+      }).catch(() => undefined);
+      return;
+    }
     if (currentTimeEntry && isWorking) {
       const existingEntries = JSON.parse(localStorage.getItem(`time_entries_${machine.id}`) || '[]');
       const updatedEntries = existingEntries.map((entry: TimeEntry) => 

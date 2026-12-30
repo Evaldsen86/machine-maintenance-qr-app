@@ -41,6 +41,7 @@ import {
   Search,
   CheckCheck,
   ExternalLink,
+  Send,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatDateTime, formatDuration } from '@/utils/dateUtils';
@@ -51,7 +52,19 @@ import {
   saveTimeEntry,
   deleteTimeEntry,
   archiveTimeEntry,
+  approveTimeEntryOnApi,
+  rejectTimeEntryOnApi,
+  batchApproveTimeEntriesOnApi,
+  archiveTimeEntryOnApi,
+  deleteTimeEntryOnApi,
+  patchTimeEntryOnApi,
+  submitTimeEntryOnApi,
+  adminPatchTimeEntryOnApi,
+  isTimeEntryAwaitingLeaderApproval,
+  technicianCanEditTimeEntry,
+  canSubmitTimeEntry,
 } from '@/utils/timeEntryUtils';
+import { isApiConfigured } from '@/lib/apiClient';
 import { useInventory } from '@/hooks/useInventory';
 import { restoreInventoryForDeletedTimeEntry } from '@/utils/inventoryPartUsage';
 import TimeEntryEditDialog from './TimeEntryEditDialog';
@@ -61,11 +74,12 @@ interface TimeEntryManagerProps {
   onRefresh: () => void;
 }
 
-type StatusFilter = 'all' | 'completed' | 'approved' | 'rejected';
+type StatusFilter = 'all' | 'completed' | 'draft' | 'approved' | 'rejected';
 
 const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh }) => {
   const { user, hasPermission } = useAuth();
   const { changeQuantity } = useInventory();
+  const apiMode = isApiConfigured();
   const isLeaderOrAdmin = hasPermission('admin') || hasPermission('leader');
 
   const [search, setSearch] = useState('');
@@ -97,19 +111,57 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
     });
   }, [entries, search, statusFilter, employeeFilter]);
 
-  const pendingCount = entries.filter((e) => e.status === 'completed').length;
+  const pendingCount = entries.filter((e) => isTimeEntryAwaitingLeaderApproval(e)).length;
 
   const canEditEntry = (entry: TimeEntry) => {
     if (!user) return false;
-    if (isLeaderOrAdmin) return true;
-    return entry.userId === user.id;
+    if (!apiMode) {
+      if (isLeaderOrAdmin) return true;
+      return entry.userId === user.id;
+    }
+    if (technicianCanEditTimeEntry(entry, user.id)) return true;
+    return hasPermission('admin');
   };
 
-  const canApprove = (entry: TimeEntry) =>
-    isLeaderOrAdmin && entry.status === 'completed';
+  const usesAdminSave = (entry: TimeEntry) =>
+    apiMode &&
+    hasPermission('admin') &&
+    (entry.userId !== user?.id || !technicianCanEditTimeEntry(entry, user.id));
 
-  const handleApprove = (entry: TimeEntryWithMachine) => {
+  const canApprove = (entry: TimeEntry) =>
+    isLeaderOrAdmin && isTimeEntryAwaitingLeaderApproval(entry);
+
+  const handleSubmit = async (entry: TimeEntryWithMachine) => {
+    if (!user || !canSubmitTimeEntry(entry, user.id)) return;
+    try {
+      await submitTimeEntryOnApi(entry.id);
+      onRefresh();
+      toast({ title: 'Indsendt', description: 'Tidsregistreringen er sendt til godkendelse.' });
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Indsendelse fejlede',
+        description: error instanceof Error ? error.message : 'Serveren gemte ikke indsendelsen.',
+      });
+    }
+  };
+
+  const handleApprove = async (entry: TimeEntryWithMachine) => {
     if (!user) return;
+    if (apiMode) {
+      try {
+        await approveTimeEntryOnApi(entry.id);
+        onRefresh();
+        toast({ title: 'Godkendt', description: `Tid for ${entry.userName} er godkendt.` });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Godkendelse fejlede',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke godkendelsen.',
+        });
+      }
+      return;
+    }
     const updated: TimeEntry = {
       ...entry,
       status: 'approved',
@@ -121,8 +173,22 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
     toast({ title: 'Godkendt', description: `Tid for ${entry.userName} er godkendt.` });
   };
 
-  const handleReject = (entry: TimeEntryWithMachine) => {
+  const handleReject = async (entry: TimeEntryWithMachine) => {
     if (!user) return;
+    if (apiMode) {
+      try {
+        await rejectTimeEntryOnApi(entry.id, 'Afvist fra oversigten');
+        onRefresh();
+        toast({ title: 'Afvist', description: `Tid for ${entry.userName} er afvist.` });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Afvisning fejlede',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke afvisningen.',
+        });
+      }
+      return;
+    }
     const updated: TimeEntry = {
       ...entry,
       status: 'rejected',
@@ -134,11 +200,38 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
     toast({ title: 'Afvist', description: `Tid for ${entry.userName} er afvist.` });
   };
 
-  const handleBatchApprove = () => {
+  const handleBatchApprove = async () => {
     if (!user) return;
     const toApprove = filtered.filter(
-      (e) => selectedIds.has(e.id) && e.status === 'completed'
+      (e) => selectedIds.has(e.id) && isTimeEntryAwaitingLeaderApproval(e)
     );
+    if (apiMode) {
+      try {
+        const result = await batchApproveTimeEntriesOnApi(toApprove.map((e) => e.id));
+        setSelectedIds(new Set());
+        onRefresh();
+        const approvedCount = result.approved?.length ?? 0;
+        if (approvedCount === 0) {
+          toast({
+            variant: 'destructive',
+            title: 'Batch godkendelse fejlede',
+            description: 'Ingen registreringer blev godkendt på serveren.',
+          });
+          return;
+        }
+        toast({
+          title: 'Batch godkendt',
+          description: `${approvedCount} registreringer er godkendt.`,
+        });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Batch godkendelse fejlede',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke godkendelserne.',
+        });
+      }
+      return;
+    }
     toApprove.forEach((entry) => {
       saveTimeEntry({
         ...entry,
@@ -155,8 +248,22 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
     });
   };
 
-  const handleArchive = (entry: TimeEntryWithMachine) => {
+  const handleArchive = async (entry: TimeEntryWithMachine) => {
     if (!user) return;
+    if (apiMode) {
+      try {
+        await archiveTimeEntryOnApi(entry.id);
+        onRefresh();
+        toast({ title: 'Arkiveret', description: 'Tidsregistreringen er flyttet til arkiv.' });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Arkivering fejlede',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke arkiveringen.',
+        });
+      }
+      return;
+    }
     archiveTimeEntry(entry, user.name);
     onRefresh();
     toast({ title: 'Arkiveret', description: 'Tidsregistreringen er flyttet til arkiv.' });
@@ -165,15 +272,33 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
   const handleDelete = async () => {
     if (!deleteTarget) return;
 
-    try {
-      await restoreInventoryForDeletedTimeEntry(deleteTarget, changeQuantity);
-    } catch (error) {
-      console.error('Error restoring inventory:', error);
-      toast({
-        variant: 'destructive',
-        title: 'Lagerfejl',
-        description: 'Kunne ikke tilbageføre reservedele til lageret.',
-      });
+    if (!apiMode) {
+      try {
+        await restoreInventoryForDeletedTimeEntry(deleteTarget, changeQuantity);
+      } catch (error) {
+        console.error('Error restoring inventory:', error);
+        toast({
+          variant: 'destructive',
+          title: 'Lagerfejl',
+          description: 'Kunne ikke tilbageføre reservedele til lageret.',
+        });
+        return;
+      }
+    }
+
+    if (apiMode) {
+      try {
+        await deleteTimeEntryOnApi(deleteTarget.id);
+        setDeleteTarget(null);
+        onRefresh();
+        toast({ title: 'Slettet', description: 'Tidsregistreringen er slettet.' });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Sletning fejlede',
+          description: error instanceof Error ? error.message : 'Serveren slettede ikke registreringen.',
+        });
+      }
       return;
     }
 
@@ -193,7 +318,7 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
   };
 
   const toggleSelectAll = () => {
-    const pending = filtered.filter((e) => e.status === 'completed');
+    const pending = filtered.filter((e) => isTimeEntryAwaitingLeaderApproval(e));
     if (selectedIds.size === pending.length && pending.length > 0) {
       setSelectedIds(new Set());
     } else {
@@ -278,6 +403,7 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
               <SelectContent>
                 <SelectItem value="all">Alle statusser</SelectItem>
                 <SelectItem value="completed">Afventer godkendelse</SelectItem>
+                <SelectItem value="draft">Kladde / ikke indsendt</SelectItem>
                 <SelectItem value="approved">Godkendt</SelectItem>
                 <SelectItem value="rejected">Afvist</SelectItem>
               </SelectContent>
@@ -310,8 +436,8 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
                       <TableHead className="w-10">
                         <Checkbox
                           checked={
-                            filtered.filter((e) => e.status === 'completed').length > 0 &&
-                            selectedIds.size === filtered.filter((e) => e.status === 'completed').length
+                            filtered.filter((e) => isTimeEntryAwaitingLeaderApproval(e)).length > 0 &&
+                            selectedIds.size === filtered.filter((e) => isTimeEntryAwaitingLeaderApproval(e)).length
                           }
                           onCheckedChange={toggleSelectAll}
                         />
@@ -330,7 +456,7 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
                     <TableRow key={entry.id}>
                       {isLeaderOrAdmin && (
                         <TableCell>
-                          {entry.status === 'completed' && (
+                          {isTimeEntryAwaitingLeaderApproval(entry) && (
                             <Checkbox
                               checked={selectedIds.has(entry.id)}
                               onCheckedChange={() => toggleSelect(entry.id)}
@@ -366,6 +492,17 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
+                          {user && canSubmitTimeEntry(entry, user.id) && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => handleSubmit(entry)}
+                              title={entry.approvalStatus === 'correction_requested' ? 'Send igen' : 'Indsend'}
+                            >
+                              <Send className="h-4 w-4 text-primary" />
+                            </Button>
+                          )}
                           {canApprove(entry) && (
                             <>
                               <Button
@@ -410,7 +547,9 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
                               <Archive className="h-4 w-4" />
                             </Button>
                           )}
-                          {canEditEntry(entry) && (
+                          {(apiMode
+                            ? technicianCanEditTimeEntry(entry, user?.id || '')
+                            : canEditEntry(entry)) && (
                             <Button
                               variant="ghost"
                               size="icon"
@@ -436,7 +575,40 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
         entry={editingEntry}
         open={!!editingEntry}
         onOpenChange={(open) => !open && setEditingEntry(null)}
-        onSave={(updated) => {
+        onSave={async (updated) => {
+          if (apiMode && editingEntry) {
+            try {
+              const fields = {
+                description: updated.description,
+                technicianNotes: updated.notes,
+                startTime: updated.startTime,
+                ...(updated.endTime ? { endTime: updated.endTime } : {}),
+              };
+              if (usesAdminSave(editingEntry)) {
+                const reason = window.prompt('Angiv begrundelse for admin-rettelse:');
+                if (!reason?.trim()) {
+                  toast({
+                    variant: 'destructive',
+                    title: 'Ingen begrundelse',
+                    description: 'Admin-rettelse kræver en begrundelse.',
+                  });
+                  return;
+                }
+                await adminPatchTimeEntryOnApi(updated.id, { reason: reason.trim(), ...fields });
+              } else {
+                await patchTimeEntryOnApi(updated.id, fields);
+              }
+              onRefresh();
+              toast({ title: 'Opdateret', description: 'Tidsregistreringen er gemt.' });
+            } catch (error) {
+              toast({
+                variant: 'destructive',
+                title: 'Gemning fejlede',
+                description: error instanceof Error ? error.message : 'Serveren gemte ikke ændringen.',
+              });
+            }
+            return;
+          }
           saveTimeEntry(updated);
           onRefresh();
           toast({ title: 'Opdateret', description: 'Tidsregistreringen er gemt.' });

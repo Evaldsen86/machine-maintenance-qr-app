@@ -372,6 +372,136 @@ describe("Time entries API (integration)", () => {
     await request(app).post(`/api/v1/time-entries/${id}/submit`).set("Authorization", `Bearer ${techToken}`);
   });
 
+  test("manual entry preserves explicit billableMinutes including partial and zero", async () => {
+    const start = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const end = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+    const partial = await request(app)
+      .post("/api/v1/time-entries")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, startTime: start, endTime: end, billableMinutes: 30 });
+    expect(partial.status).toBe(201);
+    expect(partial.body.data.durationMinutes).toBe(60);
+    expect(partial.body.data.billableMinutes).toBe(30);
+
+    const zeroBillable = await request(app)
+      .post("/api/v1/time-entries")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, startTime: start, endTime: end, billableMinutes: 0 });
+    expect(zeroBillable.status).toBe(201);
+    expect(zeroBillable.body.data.billableMinutes).toBe(0);
+  });
+
+  test("manual entry rejects cross-tenant customerId and offerId", async () => {
+    const otherCompany = await prisma.company.create({
+      data: { name: "Other Co", slug: `other-co-${Date.now()}` },
+    });
+    const otherCustomer = await prisma.customer.create({
+      data: { companyId: otherCompany.id, name: "Other customer" },
+    });
+    const otherOffer = await prisma.offer.create({
+      data: {
+        companyId: otherCompany.id,
+        offerNumber: `OO-${Date.now()}`,
+        customerName: "Other customer",
+      },
+    });
+    const start = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const end = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+    const badCustomer = await request(app)
+      .post("/api/v1/time-entries")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, startTime: start, endTime: end, customerId: otherCustomer.id });
+    expect(badCustomer.status).toBe(404);
+
+    const badOffer = await request(app)
+      .post("/api/v1/time-entries")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, startTime: start, endTime: end, offerId: otherOffer.id });
+    expect(badOffer.status).toBe(404);
+  });
+
+  test("Technician can create manual entry, list, submit, batch approve, archive, and delete draft", async () => {
+    const startTime = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    const endTime = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+
+    const manualRes = await request(app)
+      .post("/api/v1/time-entries")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({
+        machineId,
+        taskId,
+        description: "Manual workshop time",
+        startTime,
+        endTime,
+        billableMinutes: 60,
+        submit: true,
+      });
+    expect(manualRes.status).toBe(201);
+    expect(manualRes.body.data.source).toBe("manual");
+    expect(manualRes.body.data.status).toBe("submitted");
+    const manualId = manualRes.body.data.id;
+
+    const listRes = await request(app)
+      .get("/api/v1/time-entries?status=completed")
+      .set("Authorization", `Bearer ${techToken}`);
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.data.some((e) => e.id === manualId)).toBe(true);
+
+    const listStart = await request(app)
+      .post("/api/v1/time-entries/start")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, description: "Batch approve target" });
+    const batchId = listStart.body.data.id;
+    await request(app)
+      .post(`/api/v1/time-entries/${batchId}/stop`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ endTime: futureEndTime() });
+    await request(app)
+      .post(`/api/v1/time-entries/${batchId}/submit`)
+      .set("Authorization", `Bearer ${techToken}`);
+
+    const batchRes = await request(app)
+      .post("/api/v1/time-entries/batch-approve")
+      .set("Authorization", `Bearer ${leaderToken}`)
+      .send({ ids: [manualId, batchId] });
+    expect(batchRes.status).toBe(200);
+    expect(batchRes.body.data.approved.length).toBeGreaterThanOrEqual(2);
+
+    const archiveRes = await request(app)
+      .post(`/api/v1/time-entries/${manualId}/archive`)
+      .set("Authorization", `Bearer ${leaderToken}`);
+    expect(archiveRes.status).toBe(200);
+    expect(archiveRes.body.data.archivedAt).toBeTruthy();
+
+    const archivedList = await request(app)
+      .get("/api/v1/time-entries?archivedOnly=true")
+      .set("Authorization", `Bearer ${leaderToken}`);
+    expect(archivedList.body.data.some((e) => e.id === manualId)).toBe(true);
+
+    const unarchiveRes = await request(app)
+      .post(`/api/v1/time-entries/${manualId}/unarchive`)
+      .set("Authorization", `Bearer ${leaderToken}`);
+    expect(unarchiveRes.status).toBe(200);
+    expect(unarchiveRes.body.data.archivedAt).toBeFalsy();
+
+    const draftStart = await request(app)
+      .post("/api/v1/time-entries/start")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, description: "Delete me" });
+    const draftId = draftStart.body.data.id;
+  await request(app)
+      .post(`/api/v1/time-entries/${draftId}/stop`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ endTime: futureEndTime() });
+  const delRes = await request(app)
+      .delete(`/api/v1/time-entries/${draftId}`)
+      .set("Authorization", `Bearer ${techToken}`);
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.data.deleted).toBe(true);
+  });
+
   test("A stop that rounds to 0 minutes cannot be submitted", async () => {
     const startRes = await request(app)
       .post("/api/v1/time-entries/start")
