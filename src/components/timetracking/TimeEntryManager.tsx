@@ -495,6 +495,15 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
                             {entry.hourlyRateCustomer != null && <div>Salgspris: {entry.hourlyRateCustomer}</div>}
                           </div>
                         )}
+                        {entry.invoices && entry.invoices.filter((row) => !row.releasedAt).length > 0 && (
+                          <div className="mt-1 text-xs text-muted-foreground">
+                            Faktura:{' '}
+                            {entry.invoices
+                              .filter((row) => !row.releasedAt)
+                              .map((row) => row.invoiceNumber || row.invoiceId)
+                              .join(', ')}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">

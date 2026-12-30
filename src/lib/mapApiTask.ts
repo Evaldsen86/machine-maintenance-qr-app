@@ -85,6 +85,7 @@ export const toApiTaskBody = (task: Partial<Task>, machineId?: string) => {
   if (task.offerId !== undefined) body.offerId = task.offerId;
   if (task.approvedBy !== undefined) body.approvedBy = task.approvedBy;
   if (task.approvedAt !== undefined) body.approvedAt = task.approvedAt;
+  if (task.invoiceId && UUID.test(task.invoiceId)) body.invoiceId = task.invoiceId;
   return body;
 };
 

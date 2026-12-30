@@ -17,7 +17,7 @@ interface InvoiceGeneratorProps {
   customerId: string;
   customerName: string;
   initialHourlyRate?: number;
-  onInvoiceGenerated?: (invoice: Invoice) => void;
+  onInvoiceGenerated?: (invoice: Invoice) => void | Promise<void>;
 }
 
 const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
@@ -60,7 +60,9 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             quantity: part.quantity,
             unitPrice: part.unitPrice,
             totalPrice: part.totalPrice,
-            partId: part.id
+            partId: part.id,
+            inventoryPartId: part.inventoryPartId,
+            timeEntryId: entry.id,
           });
         });
       }
@@ -69,7 +71,7 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     return items;
   };
 
-  const handleGenerateInvoice = () => {
+  const handleGenerateInvoice = async () => {
     if (selectedEntries.length === 0) {
       toast({
         variant: "destructive",
@@ -99,14 +101,21 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       notes
     };
 
-    if (onInvoiceGenerated) {
-      onInvoiceGenerated(invoice);
+    try {
+      if (onInvoiceGenerated) {
+        await onInvoiceGenerated(invoice);
+      }
+      toast({
+        title: "Faktura genereret",
+        description: "Fakturaen er blevet genereret og klar til download.",
+      });
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Faktura kunne ikke oprettes",
+        description: err instanceof Error ? err.message : "Fakturaen skal oprettes fra en godkendt fakturerbar kilde.",
+      });
     }
-
-    toast({
-      title: "Faktura genereret",
-      description: "Fakturaen er blevet genereret og klar til download.",
-    });
   };
 
   const handleDownloadInvoice = (invoice: Invoice) => {

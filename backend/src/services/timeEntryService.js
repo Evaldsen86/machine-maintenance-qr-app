@@ -20,6 +20,7 @@ const {
 const { snapshotRatesForApproval } = require("./rateService");
 const { capabilitiesFor } = require("../utils/accessControl");
 const { applyTimeEntryPartDelta } = require("./inventoryService");
+const invoiceService = require("./invoiceService");
 
 const tenantWhere = (companyId, extra = {}) => ({
   companyId,
@@ -209,7 +210,19 @@ const enrichSerializedEntry = (entry, auth) => {
   return result;
 };
 
+const attachInvoiceLinks = async (entry, auth) => {
+  if (!entry || !auth || !invoiceService.canReadInvoices(auth)) return entry;
+  const invoices = await invoiceService.invoiceLinksForTimeEntry(auth.companyId, entry.id);
+  return { ...entry, invoices };
+};
+
 const enrichSerializedEntries = (entries, auth) => (entries || []).map((entry) => enrichSerializedEntry(entry, auth));
+
+const enrichSerializedEntriesWithInvoices = async (entries, auth) => {
+  const rows = enrichSerializedEntries(entries, auth);
+  if (!auth || !invoiceService.canReadInvoices(auth)) return rows;
+  return Promise.all(rows.map((entry) => attachInvoiceLinks(entry, auth)));
+};
 
 const isUniqueConflict = (err) => err && err.code === "P2002";
 
@@ -534,7 +547,7 @@ const approveTimeEntry = async (auth, id, body, req) => {
     return row;
   });
 
-  return enrichSerializedEntry(updated, auth);
+  return attachInvoiceLinks(enrichSerializedEntry(updated, auth), auth);
 };
 
 const rejectTimeEntry = async (auth, id, body, req) => {
@@ -815,7 +828,7 @@ const getApprovalQueue = async (auth) => {
 const getTimeEntry = async (auth, id) => {
   const entry = await loadEntry(auth.companyId, id);
   assertOwnOrLeader(auth, entry);
-  return enrichSerializedEntry(entry, auth);
+  return attachInvoiceLinks(enrichSerializedEntry(entry, auth), auth);
 };
 
 const historyWhere = (auth, extra, includeArchived) => {
@@ -920,7 +933,7 @@ const listTimeEntries = async (auth, query) => {
     orderBy: { startTime: "desc" },
     include: ENTRY_INCLUDE,
   });
-  return enrichSerializedEntries(rows, auth);
+  return enrichSerializedEntriesWithInvoices(rows, auth);
 };
 
 const createManualTimeEntry = async (auth, body, req) => {

@@ -3,6 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { InvoiceItem } from '@/types';
 import { formatDate } from '@/utils/dateUtils';
 import { formatCurrency } from '@/utils/currencyUtils';
+import { formatInvoiceQuantity, formatInvoiceUnitPrice } from '@/utils/invoiceLineDisplay';
 
 interface InvoicePreviewProps {
   customerName: string;
@@ -67,12 +68,13 @@ const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                   <div className="font-medium">{item.description || 'Uden beskrivelse'}</div>
                   <div className="text-xs text-muted-foreground">
                     {item.type === 'time' ? 'Tidsregistrering' : item.type === 'service' ? 'Arbejde' : 'Reservedel'}
+                    {item.timeEntryId ? ` · kilde ${item.timeEntryId}` : item.source?.sourceId ? ` · kilde ${item.source.sourceId}` : ''}
                   </div>
                 </div>
                 <div className="text-right">
-                  {item.quantity.toLocaleString('da-DK', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                  {formatInvoiceQuantity(item.quantity)}
                 </div>
-                <div className="text-right">{formatCurrency(item.unitPrice)}</div>
+                <div className="text-right">{formatInvoiceUnitPrice(item.unitPrice)}</div>
                 <div className="text-right font-medium">{formatCurrency(item.totalPrice)}</div>
               </div>
             ))}

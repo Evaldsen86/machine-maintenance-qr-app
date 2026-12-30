@@ -417,7 +417,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     return Array.from(names).sort();
   }, [offers, invoices]);
 
-  const createInvoiceFromOffer = (offer: Offer) => {
+  const createInvoiceFromOffer = async (offer: Offer) => {
     const migrated = migrateOffer(offer);
     const items: InvoiceItem[] = [];
     (migrated.items || []).forEach((item, i) => {
@@ -447,27 +447,43 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     const total = subtotal;
     const dueDate = new Date();
     dueDate.setDate(dueDate.getDate() + 14);
-    const inv = addInvoice({
-      customerId: 'default',
-      customerName: offer.customerName,
-      date: new Date().toISOString(),
-      dueDate: dueDate.toISOString(),
-      status: 'draft',
-      items,
-      subtotal,
-      vat,
-      total,
-      notes: offer.notes,
-      offerId: offer.id,
-      taskId: offer.taskId,
-      machineId: offer.machineId,
-    });
-    setOffers(prev => prev.map(o => o.id === offer.id ? { ...o, invoiceId: inv.id } : o));
-    toast({
-      title: "Faktura oprettet",
-      description: `Fakturaen er gemt. Gå til Fakturaer for at downloade PDF.`,
-    });
-    navigate('/invoices');
+    if (isApiConfigured() && items.some((item) => item.type !== 'part')) {
+      toast({
+        variant: "destructive",
+        title: "Faktura kunne ikke oprettes",
+        description: "Tilbudslinjer uden fakturerbar kilde kan ikke faktureres. Kun et tilbud, hvor hver reservedel matcher et ubrugt salg, kan oprettes som kladde.",
+      });
+      return;
+    }
+    try {
+      const inv = await addInvoice({
+        customerId: 'default',
+        customerName: offer.customerName,
+        date: new Date().toISOString(),
+        dueDate: dueDate.toISOString(),
+        status: 'draft',
+        items,
+        subtotal,
+        vat,
+        total,
+        notes: offer.notes,
+        offerId: offer.id,
+        taskId: offer.taskId,
+        machineId: offer.machineId,
+      });
+      setOffers(prev => prev.map(o => o.id === offer.id ? { ...o, invoiceId: inv.id } : o));
+      toast({
+        title: "Faktura oprettet",
+        description: `Fakturaen er gemt. Gå til Fakturaer for at downloade PDF.`,
+      });
+      navigate('/invoices');
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Faktura kunne ikke oprettes",
+        description: err instanceof Error ? err.message : "Fakturaen skal oprettes fra en godkendt fakturerbar kilde.",
+      });
+    }
   };
 
   return (

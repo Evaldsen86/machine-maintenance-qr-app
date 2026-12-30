@@ -94,7 +94,10 @@ const createTaskBodySchema = z.object({
 const updateTaskBodySchema = createTaskBodySchema
   .omit({ machineId: true })
   .partial()
-  .extend({ machineId: uuid.optional() })
+  .extend({
+    machineId: uuid.optional(),
+    invoiceId: uuid.optional().nullable(),
+  })
   .refine((value) => Object.keys(value).length > 0, "At least one field required");
 
 const listTasksQuerySchema = z.object({

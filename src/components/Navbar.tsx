@@ -44,9 +44,8 @@ import QRScanner from './QRScanner';
 import NotificationBell from './NotificationBell';
 import { isApiConfigured } from '@/lib/apiClient';
 
-// Invoices stay demo-only; time registration and inventory are available in API mode too.
+// Time registration, inventory and invoices are available in API mode too.
 const canRegisterTime = (role?: string) => demoCanRegisterTime(role);
-const canAccessInvoices = (role?: string) => isDemoMode && demoCanAccessInvoices(role);
 
 const Navbar: React.FC = () => {
   const { user, logout, isAuthenticated, canManageUsers } = useAuth();
@@ -62,6 +61,10 @@ const Navbar: React.FC = () => {
     serverMode
       ? Boolean(user?.capabilities?.manageInventory)
       : isDemoMode && demoCanAccessInventory(role);
+  const canAccessInvoices = (role?: string) =>
+    serverMode
+      ? Boolean(user?.capabilities?.readInvoices) || demoCanAccessInvoices(role)
+      : isDemoMode && demoCanAccessInvoices(role);
   const canOpenUsers = isAuthenticated && (isDemoMode ? canManageUsers() : Boolean(user?.capabilities?.manageUsers) || user?.role === 'admin');
   const homeLabel = 'Dashboard';
 

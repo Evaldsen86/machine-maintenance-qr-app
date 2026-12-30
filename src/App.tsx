@@ -127,6 +127,16 @@ const ServerRoutes = () => {
           <Inventory />
         </RoleRoute>
       } />
+      <Route path="/invoices" element={
+        <RoleRoute allowed={Boolean(user?.capabilities?.readInvoices) || canAccessInvoices(user?.role)}>
+          <Invoices />
+        </RoleRoute>
+      } />
+      <Route path="/arkiv" element={
+        <RoleRoute allowed={Boolean(user?.capabilities?.readInvoices) || canAccessInvoices(user?.role)}>
+          <Archive />
+        </RoleRoute>
+      } />
       <Route path="*" element={<ProtectedRoute><Navigate to="/dashboard" replace /></ProtectedRoute>} />
     </Routes>
   );

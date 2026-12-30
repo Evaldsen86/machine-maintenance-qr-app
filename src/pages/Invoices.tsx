@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,29 +17,54 @@ import { generateInvoicePdf } from '@/utils/invoicePdf';
 import { Invoice } from '@/types';
 import { FileText, Download, Search, Eye, Archive } from 'lucide-react';
 import InvoicePreview from '@/components/invoice/InvoicePreview';
+import { isApiConfigured } from '@/lib/apiClient';
+import { api } from '@/lib/publicQr';
+import { toast } from '@/components/ui/use-toast';
 
 const statusLabels: Record<string, string> = {
   draft: 'Kladde',
+  pending_approval: 'Til gennemgang',
+  finalized: 'Færdiggjort',
   sent: 'Sendt',
   paid: 'Betalt',
   overdue: 'Forfaldet',
+  void: 'Annulleret',
 };
 
 const statusVariants: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
   draft: 'outline',
+  pending_approval: 'outline',
+  finalized: 'default',
   sent: 'secondary',
   paid: 'default',
   overdue: 'destructive',
+  void: 'destructive',
+};
+
+type UninvoicedItem = {
+  id: string;
+  description: string;
+  customerId: string | null;
+  customerName?: string | null;
+  quantity: number;
+  unit: string;
+  amount: number;
+  saleLineId?: string | null;
+  source?: { sourceType?: string; sourceId?: string; timeEntryId?: string | null; saleLineId?: string | null };
 };
 
 const Invoices: React.FC = () => {
   const navigate = useNavigate();
-  const { invoices } = useInvoices();
+  const apiMode = isApiConfigured();
+  const { invoices, addInvoice, finalizeInvoice, createCreditNote, reloadFromApi } = useInvoices();
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [showViewDialog, setShowViewDialog] = useState(false);
+  const [uninvoiced, setUninvoiced] = useState<UninvoicedItem[]>([]);
+  const [selectedSources, setSelectedSources] = useState<string[]>([]);
+  const [saleCustomerName, setSaleCustomerName] = useState('');
 
   const filteredInvoices = useMemo(() => {
     let result = invoices;
@@ -50,6 +75,7 @@ const Invoices: React.FC = () => {
         inv =>
           inv.customerName.toLowerCase().includes(q) ||
           inv.id.toLowerCase().includes(q) ||
+          (inv.invoiceNumber || '').toLowerCase().includes(q) ||
           formatDate(inv.date).toLowerCase().includes(q) ||
           inv.date.includes(q.replace(/\./g, '-').replace(/\//g, '-'))
       );
@@ -78,6 +104,64 @@ const Invoices: React.FC = () => {
     generateInvoicePdf(inv);
   };
 
+  const loadUninvoiced = async () => {
+    if (!apiMode) return;
+    try {
+      const rows = await api<UninvoicedItem[]>('/billing/uninvoiced');
+      setUninvoiced(rows);
+    } catch {
+      setUninvoiced([]);
+    }
+  };
+
+  useEffect(() => {
+    loadUninvoiced();
+  }, [apiMode, invoices.length]);
+
+  const createDraftFromSources = async () => {
+    const chosen = uninvoiced.filter((row) => selectedSources.includes(row.id));
+    if (!chosen.length) {
+      toast({ variant: 'destructive', title: 'Fejl', description: 'Vælg mindst én godkendt kilde.' });
+      return;
+    }
+    const saleCustomer = chosen.find((row) => !row.customerId);
+    if (saleCustomer && !saleCustomerName.trim()) {
+      toast({ variant: 'destructive', title: 'Fejl', description: 'Angiv kunden for salget før kladden oprettes.' });
+      return;
+    }
+    try {
+      await addInvoice({
+        customerId: chosen[0].customerId || undefined,
+        customerName: chosen[0].customerName || saleCustomerName.trim() || 'Kunde',
+        items: chosen.map((row) => ({
+          id: row.id,
+          type: row.unit === 'minute' ? 'time' : 'part',
+          description: row.description,
+          quantity: row.quantity,
+          unitPrice: row.amount,
+          totalPrice: row.amount,
+          billableItemId: row.saleLineId || row.source?.saleLineId ? undefined : row.id,
+          timeEntryId: row.source?.timeEntryId || undefined,
+          source: row.saleLineId || row.source?.saleLineId
+            ? { saleLineId: row.saleLineId || row.source?.saleLineId, sourceId: row.source?.sourceId }
+            : undefined,
+        })),
+        subtotal: chosen.reduce((sum, row) => sum + row.amount, 0),
+        vat: 0,
+        total: chosen.reduce((sum, row) => sum + row.amount, 0),
+      });
+      setSelectedSources([]);
+      await loadUninvoiced();
+      toast({ title: 'Kladde oprettet', description: 'Fakturaen er gemt som kladde og kan gennemgås før færdiggørelse.' });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Kladde kunne ikke oprettes',
+        description: err instanceof Error ? err.message : 'Kilden kan allerede være faktureret.',
+      });
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-background">
       <main className="flex-1 page-container py-8">
@@ -99,6 +183,57 @@ const Invoices: React.FC = () => {
             </Button>
           </div>
         </div>
+
+        {apiMode && (
+          <Card className="mb-6">
+            <CardHeader>
+              <CardTitle>Klar til fakturering</CardTitle>
+              <CardDescription>
+                Godkendte kilder, der endnu ikke er faktureret. En kilde kan kun komme på én kladde eller faktura.
+                Kladden bliver liggende til gennemgang. Moms og bogføring afgøres i det eksterne regnskabssystem.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {uninvoiced.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Ingen godkendte kilder klar til fakturering.</p>
+              ) : (
+                uninvoiced.map((row) => (
+                  <label key={row.id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="checkbox"
+                        checked={selectedSources.includes(row.id)}
+                        onChange={(e) => {
+                          setSelectedSources((prev) =>
+                            e.target.checked ? [...prev, row.id] : prev.filter((id) => id !== row.id)
+                          );
+                        }}
+                      />
+                      <div>
+                        <div className="font-medium">{row.description}</div>
+                        <div className="text-sm text-muted-foreground">
+                          {row.customerName || 'Kunde'} · {row.source?.sourceType === 'time' ? 'Tidsregistrering' : 'Materiale'}
+                          {row.source?.sourceId ? ` · ${row.source.sourceId}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="font-medium">{formatCurrency(row.amount)}</div>
+                  </label>
+                ))
+              )}
+              {uninvoiced.some((row) => selectedSources.includes(row.id) && !row.customerId) && (
+                <Input
+                  value={saleCustomerName}
+                  onChange={(e) => setSaleCustomerName(e.target.value)}
+                  placeholder="Kundenavn til salget"
+                />
+              )}
+              <Button onClick={createDraftFromSources} disabled={selectedSources.length === 0}>
+                Opret kladde
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader>
@@ -179,7 +314,8 @@ const Invoices: React.FC = () => {
                     <div className="min-w-0 flex-1">
                       <div className="font-medium truncate">{inv.customerName}</div>
                       <div className="text-sm text-muted-foreground">
-                        {inv.id} · {formatDate(inv.date)}
+                        {inv.invoiceNumber || inv.id} · {formatDate(inv.date)}
+                        {inv.kind === 'credit_note' ? ' · Kreditnota' : ''}
                       </div>
                       {inv.offerId && (
                         <div className="text-xs text-muted-foreground mt-1">Fra tilbud</div>
@@ -210,10 +346,13 @@ const Invoices: React.FC = () => {
       <Dialog open={showViewDialog} onOpenChange={setShowViewDialog}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Faktura {selectedInvoice?.id}</DialogTitle>
+            <DialogTitle>Faktura {selectedInvoice?.invoiceNumber || selectedInvoice?.id}</DialogTitle>
           </DialogHeader>
           {selectedInvoice && (
             <div className="space-y-4">
+              {selectedInvoice.reviewNote && (
+                <p className="text-sm text-muted-foreground">{selectedInvoice.reviewNote}</p>
+              )}
               <InvoicePreview
                 customerName={selectedInvoice.customerName}
                 invoiceDate={selectedInvoice.date}
@@ -226,6 +365,56 @@ const Invoices: React.FC = () => {
                 title=""
                 description=""
               />
+              {selectedInvoice.items.some((item) => item.source?.sourceId || item.timeEntryId) && (
+                <div className="space-y-1 text-sm">
+                  <div className="font-medium">Kilder</div>
+                  {selectedInvoice.items.map((item) => (
+                    <div key={item.id} className="text-muted-foreground">
+                      {item.description}: {item.timeEntryId || item.source?.sourceId || item.partId}
+                      {item.timeEntryId && (
+                        <>
+                          {' '}
+                          <button className="underline" onClick={() => navigate('/tidsregistrering')}>
+                            Åbn tidsregistrering
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(selectedInvoice.status === 'draft' || selectedInvoice.status === 'pending_approval') && apiMode && (
+                <Button
+                  className="w-full"
+                  onClick={async () => {
+                    await finalizeInvoice(selectedInvoice.id);
+                    const refreshed = (await api<Invoice[]>('/invoices')).find((row) => row.id === selectedInvoice.id);
+                    if (refreshed) setSelectedInvoice({ ...selectedInvoice, ...refreshed, items: selectedInvoice.items });
+                    await reloadFromApi();
+                    await loadUninvoiced();
+                    setShowViewDialog(false);
+                    toast({ title: 'Faktura færdiggjort', description: 'Fakturaen er låst. Rettelser sker med kreditnota.' });
+                  }}
+                >
+                  Gennemgå og færdiggør
+                </Button>
+              )}
+              {selectedInvoice.status === 'finalized' && selectedInvoice.kind !== 'credit_note' && apiMode && (
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={async () => {
+                    const credit = await createCreditNote(selectedInvoice.id);
+                    if (credit) await finalizeInvoice(credit.id);
+                    await reloadFromApi();
+                    await loadUninvoiced();
+                    setShowViewDialog(false);
+                    toast({ title: 'Kreditnota oprettet', description: 'Den færdiggjorte faktura er uændret. Kilderne kan faktureres igen efter kreditnotaen.' });
+                  }}
+                >
+                  Opret kreditnota
+                </Button>
+              )}
               <Button onClick={() => handleDownloadPdf(selectedInvoice)} className="w-full">
                 <Download className="h-4 w-4 mr-2" />
                 Download PDF
