@@ -110,12 +110,33 @@ Næste gang er det nok at køre `npm start` i `backend` og gentage trin 5.
 
 Linket virker kun på den computer, hvor programmet kører. En telefon kan først åbne det, når systemet er sat i drift på en server.
 
+## Prøv automatiske påmindelser
+
+Systemet kan give besked, når en timer er glemt, og når indsendt tid har ventet for længe på godkendelse. Begge påmindelser er slået fra fra start.
+
+1. Gennemfør engangsopsætningen ovenfor. Har du gjort det før, så kør `npm run prisma:migrate:local` igen i `backend`, før du starter.
+2. Åbn et nyt PowerShell-vindue i projektmappen, lav testdata og start baggrundstjenesten. Lad vinduet stå åbent.
+
+```powershell
+cd backend
+npm run demo:reminders
+npm run worker
+```
+
+3. Log ind som `admin@maskiina.local` og klik **Automatisering**.
+4. Vælg virksomhedens tidszone.
+5. Slå **Glemt timer** til, ret eventuelt antallet af timer og klik **Gem**. Du kan også vælge, at ledere får besked senere.
+6. Slå **Tid afventer godkendelse** til, klik **Gem** og derefter **Kontrollér nu**.
+7. Efter få sekunder vises resultatet under **Seneste kørsler** og **Leveringsstatus**. Klokken øverst viser dine egne beskeder. Log ind som `tech@maskiina.local` for at se medarbejderens besked.
+
+I testopsætningen sendes der ingen rigtige e-mails. De står som **Simuleret (testtilstand)**. Hver påmindelse sendes kun én gang. Kør `npm run demo:reminders` igen for at få nye testdata. Tidsregistrering kan endnu ikke oprettes eller godkendes på skærmen, når backenden er tilsluttet.
+
 ## Det er stadig ufærdigt
 
 | Område | Status |
 |---|---|
 | Login i demoen | Testbrugere uden rigtig adgangskode; slået fra i drift |
-| Lagring | Prototypen gemmer kun i browseren. Med backend vises kun maskiner, QR og indstillinger |
+| Lagring | Prototypen gemmer kun i browseren. Med backend vises kun maskiner, QR, automatisering og indstillinger |
 | Kunder, arbejdsordrer, projekter | Mangler som selvstændige moduler |
 | Løn | Kun skitse; eksporten laver ingen fil |
 | Fakturering | Kladder uden nummer og uden fuld sporbarhed |

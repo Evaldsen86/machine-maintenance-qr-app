@@ -1,6 +1,6 @@
 # Email notifications — Maskiina
 
-**Status:** Pilot implemented (`time_entry_submitted` only)  
+**Status:** Pilot implemented (`time_entry_submitted`) plus automation reminders  
 **Stack:** Phase 6A Express + Prisma + PostgreSQL (`backend/src/`)
 
 This document describes the reusable email foundation and how to operate the pilot.
@@ -26,6 +26,8 @@ Async dispatcher → EmailProvider (console | smtp)
         │
         ├─ success → status=sent + audit
         └─ failure → status=failed, retry with backoff + audit
+
+The background worker (`npm run worker`) also picks up due rows and retries.
 ```
 
 Important rules:
@@ -128,12 +130,14 @@ Works with Microsoft 365, Google Workspace, or any standard SMTP relay. Ensure S
 | Type key | Trigger | Pilot |
 |----------|---------|-------|
 | `time_entry_submitted` | Technician submits a time entry for approval | **Yes** |
+| `workshop.timer_running` | Timer running too long (automation rule) | **Yes** |
+| `workshop.approval_pending` | Submitted time waiting too long (automation rule) | **Yes** |
 
 To add a future type (no schema migration for columns):
 
 1. Add key to `backend/src/email/notificationTypes.js`
 2. Add a Danish template under `backend/src/email/templates/`
-3. Call enqueue from the domain service **after** the business transaction commits
+3. Call enqueue from the domain service **after** the business transaction commits, or pass `tx` to join it. For scheduled reminders, add a rule type in `backend/src/automation/registry.js`
 4. Optionally add a Settings UI card
 5. Add tests
 
@@ -161,12 +165,20 @@ Cross-company user IDs are rejected on save. Role/user resolution always filters
 ## Retry behaviour
 
 1. Outbox row starts as `pending`
-2. Dispatcher claims → `processing`, increments `attemptCount`
-3. On success → `sent`
+2. Dispatcher claims → `processing` with a 5-minute lease, increments `attemptCount`
+3. On success → `sent`; console previews are flagged `isSimulated`
 4. On failure → `failed`, stores `lastError`, schedules next try (`1m`, `5m`, `30m` backoff)
-5. After `maxAttempts`, remains `failed` for admin review
+5. After `maxAttempts`, or at once on a permanent SMTP 5xx, remains `failed` for admin review. Such rows no longer block other mail
+6. If a lease expires, internal mail is retried with the same `Message-ID`; mail to external addresses stops with "Outcome unknown"
 
-Manual / cron processing:
+Automatic processing:
+
+```bash
+cd backend
+npm run worker
+```
+
+Manual processing:
 
 ```bash
 cd backend
@@ -197,7 +209,7 @@ Header: x-email-job-secret: <EMAIL_JOB_SECRET>
 1. Apply migration: `npm run prisma:migrate:deploy` (from `backend/`)
 2. `npm run seed:v1`
 3. Set `EMAIL_PROVIDER=console`, start `npm run dev:v1`
-4. Log in as admin in the frontend with `VITE_API_URL` pointing at the API
+4. Log in as admin in the frontend with `VITE_API_URL` pointing at the API, and start `npm run worker`
 5. Enable **Tidsregistrering til godkendelse** and choose recipients
 6. Submit a time entry via API as technician
 7. Confirm console preview + `email_outbox` row `sent`

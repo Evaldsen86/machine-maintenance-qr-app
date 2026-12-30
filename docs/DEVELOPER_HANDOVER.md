@@ -6,6 +6,8 @@ Related: [Module matrix](MODULE_READINESS_MATRIX.md) · [Invoicing](INVOICE_TRAC
 
 > **Update, 30 December 2026.** Public QR access, removal of the hardcoded credential and auth fallbacks, and the switch of `npm start` to the PostgreSQL backend are implemented. See [PUBLIC_QR_ACCESS_DESIGN.md](PUBLIC_QR_ACCESS_DESIGN.md) and [ROADMAP.md](ROADMAP.md). Sections 4–9 below describe the state before that update.
 
+> **Update: automation.** A PostgreSQL job worker (`npm run worker` in `backend/`) now delivers the email outbox and runs two opt-in reminders for forgotten timers and pending approvals. Admins configure them at `/automation`. See the top of [AUTOMATION_ENGINE_DESIGN.md](AUTOMATION_ENGINE_DESIGN.md).
+
 ## 1. Summary
 
 Maskiina.gl is a CMMS and operations platform for workshops and service companies, first for internal use at Saffiorfik and later for other companies. It should be self-hosted.
@@ -61,6 +63,8 @@ export SEED_PASSWORD="<choose at least 12 characters>"
 npm run seed:v1    # keeps existing passwords on rerun
 npm start          # http://localhost:3000/api/v1/health
 ```
+
+In a second shell with the same variables, run `npm run worker` for background jobs. `npm run demo:reminders` adds local sample data; `npm run test:e2e:automation` from the root checks the UI.
 
 To connect the UI, set `VITE_API_URL=http://localhost:3000/api/v1` and run `npm run dev`. Only API-backed screens are shown in that mode. Integration tests: `RUN_PHASE6A_DB_TESTS=true npm run test:db`. The variables must be exported in the shell; `backend/.env` alone leaves the tests skipped. Never point tests at a real database.
 

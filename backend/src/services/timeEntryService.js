@@ -2,6 +2,7 @@ const { prisma } = require("../lib/prisma");
 const { ApiError } = require("../utils/apiError");
 const { recordAuditLog } = require("./auditLogService");
 const { notifyTimeEntrySubmitted } = require("../email/notificationService");
+const { resolveForEntry } = require("../automation/lifecycle");
 const {
   isAdmin,
   isLeader,
@@ -224,6 +225,8 @@ const stopTimer = async (auth, id, body, req) => {
       ...auditCtx(req),
     });
 
+    await resolveForEntry(tx, row);
+
     return row;
   });
 
@@ -289,6 +292,8 @@ const submitTimeEntry = async (auth, id, req) => {
       ...auditCtx(req),
     });
 
+    await resolveForEntry(tx, row);
+
     return row;
   });
 
@@ -340,6 +345,8 @@ const approveTimeEntry = async (auth, id, body, req) => {
       ...auditCtx(req),
     });
 
+    await resolveForEntry(tx, row);
+
     return row;
   });
 
@@ -383,6 +390,8 @@ const rejectTimeEntry = async (auth, id, body, req) => {
       details: { from: "submitted", to: "rejected", leaderNotes: body.leaderNotes },
       ...auditCtx(req),
     });
+
+    await resolveForEntry(tx, row);
 
     return row;
   });
@@ -428,6 +437,8 @@ const requestCorrection = async (auth, id, body, req) => {
       details: { from: "submitted", to: "correction_requested", leaderNotes: body.leaderNotes },
       ...auditCtx(req),
     });
+
+    await resolveForEntry(tx, row);
 
     return row;
   });
@@ -498,6 +509,8 @@ const patchTimeEntry = async (auth, id, body, req) => {
       ...auditCtx(req),
     });
 
+    await resolveForEntry(tx, row);
+
     return row;
   });
 
@@ -554,6 +567,8 @@ const adminOverride = async (auth, id, body, req) => {
       },
       ...auditCtx(req),
     });
+
+    await resolveForEntry(tx, row);
 
     return row;
   });

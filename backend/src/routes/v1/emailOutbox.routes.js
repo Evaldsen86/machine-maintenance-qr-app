@@ -28,6 +28,7 @@ router.get(
         attemptCount: true,
         maxAttempts: true,
         lastError: true,
+        isSimulated: true,
         sentAt: true,
         createdAt: true,
       },

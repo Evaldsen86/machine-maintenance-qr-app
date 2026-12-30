@@ -20,6 +20,7 @@ import TimeRegistration from "./pages/TimeRegistration";
 import ServerMachines from "./pages/ServerMachines";
 import ServerMachineDetail from "./pages/ServerMachineDetail";
 import ServerSettings from "./pages/ServerSettings";
+import Automation from "./pages/Automation";
 import PublicQr from "./pages/PublicQr";
 import { useState } from "react";
 import Navbar from "@/components/Navbar";
@@ -82,6 +83,11 @@ const ServerRoutes = () => {
       <Route path="/settings" element={
         <RoleRoute allowed={hasPermission('admin') || Boolean(user?.capabilities?.managePublicQr)}>
           <ServerSettings />
+        </RoleRoute>
+      } />
+      <Route path="/automation" element={
+        <RoleRoute allowed={Boolean(user?.capabilities?.readAutomation)}>
+          <Automation />
         </RoleRoute>
       } />
       <Route path="*" element={<ProtectedRoute><Navigate to="/dashboard" replace /></ProtectedRoute>} />

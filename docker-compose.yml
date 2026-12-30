@@ -103,6 +103,38 @@ services:
       # Local disk storage fallback
       - maskiina_uploads:${UPLOAD_DIR}
 
+  # Background jobs, reminders and email delivery. No container_name, so it can be scaled.
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["node", "src/jobs/worker.js"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      NODE_ENV: ${NODE_ENV}
+      DATABASE_URL: ${DATABASE_URL}
+      JWT_SECRET: ${JWT_SECRET}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL}
+      WORKER_POLL_MS: ${WORKER_POLL_MS:-5000}
+      WORKER_LEASE_MS: ${WORKER_LEASE_MS:-60000}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      WORKER_COMPANY_CONCURRENCY: ${WORKER_COMPANY_CONCURRENCY:-2}
+      JOB_RETENTION_DAYS: ${JOB_RETENTION_DAYS:-30}
+      EMAIL_ENABLED: ${EMAIL_ENABLED:-false}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      EMAIL_FROM: ${EMAIL_FROM}
+      EMAIL_REPLY_TO: ${EMAIL_REPLY_TO:-}
+      EMAIL_MAX_ATTEMPTS: ${EMAIL_MAX_ATTEMPTS:-3}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASS: ${SMTP_PASS}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   frontend:
     # TODO (Phase 3): Add a production Dockerfile for the React SPA.
     # Because this repository currently keeps frontend code in the root `src/`,

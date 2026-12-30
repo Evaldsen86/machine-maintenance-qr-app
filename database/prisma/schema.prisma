@@ -182,6 +182,13 @@ model Company {
   publicQrSetting   CompanyPublicQrSetting?
   machinePublicProfiles MachinePublicProfile[]
   machinePublicImages   MachinePublicImage[]
+  jobs                  Job[]
+  jobSchedules          JobSchedule[]
+  jobAttempts           JobAttempt[]
+  automationRules       AutomationRule[]
+  automationExecutions  AutomationExecution[]
+  automationDeliveries  AutomationDelivery[]
+  notifications         Notification[]
 
   @@index([status])
   @@index([deletedAt])
@@ -217,8 +224,10 @@ model User {
   payrollExports    PayrollExport[]
   invoicesCreated   Invoice[]   @relation("InvoiceCreatedBy")
   emailOutbox       EmailOutbox[] @relation("EmailOutboxRecipientUser")
+  notifications     Notification[]
 
   @@unique([companyId, email])
+  @@unique([companyId, id])
   @@index([companyId, status])
   @@index([companyId, deletedAt])
   @@map("users")
@@ -888,6 +897,13 @@ model EmailOutbox {
   providerMessageId  String?           @map("provider_message_id")
   idempotencyKey     String            @unique @map("idempotency_key")
   sentAt             DateTime?         @map("sent_at")
+  /// system | automation
+  source             String            @default("system")
+  lockedBy           String?           @map("locked_by")
+  lockedUntil        DateTime?         @map("locked_until")
+  transport          String?
+  isSimulated        Boolean           @default(false) @map("is_simulated")
+  cancelReason       String?           @map("cancel_reason")
   createdAt          DateTime          @default(now()) @map("created_at")
   updatedAt          DateTime          @updatedAt @map("updated_at")
 
@@ -896,6 +912,7 @@ model EmailOutbox {
 
   @@index([companyId, status, scheduledAt])
   @@index([companyId, notificationType, entityId])
+  @@index([status, scheduledAt])
   @@map("email_outbox")
 }
 
@@ -957,4 +974,237 @@ model MachinePublicImage {
 
   @@index([companyId, machineId])
   @@map("machine_public_images")
+}
+
+// --- Background jobs (see docs/SELF_HOSTED_ARCHITECTURE.md §5) ---
+
+enum JobStatus {
+  queued
+  running
+  succeeded
+  /// Failed attempt with a retry scheduled at runAt
+  failed
+  dead
+  canceled
+}
+
+model JobSchedule {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId       String    @map("company_id") @db.Uuid
+  /// Stable per-company key, e.g. automation:<ruleId>
+  key             String
+  type            String
+  payload         Json      @default("{}")
+  /// Daily/weekly local time as "M H * * DOW"; mutually exclusive with intervalSeconds
+  cron            String?
+  intervalSeconds Int?      @map("interval_seconds")
+  timezone        String    @default("UTC")
+  nextRunAt       DateTime  @map("next_run_at")
+  lastRunAt       DateTime? @map("last_run_at")
+  enabled         Boolean   @default(true)
+  /// run_once | skip
+  catchUpPolicy   String    @default("run_once") @map("catch_up_policy")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  company         Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, key])
+  @@index([enabled, nextRunAt])
+  @@map("job_schedules")
+}
+
+model Job {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId      String    @map("company_id") @db.Uuid
+  type           String
+  payload        Json      @default("{}")
+  status         JobStatus @default(queued)
+  /// Higher runs first
+  priority       Int       @default(0)
+  runAt          DateTime  @default(now()) @map("run_at")
+  scheduledFor   DateTime  @default(now()) @map("scheduled_for")
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(3) @map("max_attempts")
+  /// Unique per claim, so a stale worker cannot overwrite a newer attempt
+  lockedBy       String?   @map("locked_by")
+  lockedUntil    DateTime? @map("locked_until")
+  idempotencyKey String    @map("idempotency_key")
+  jobScheduleId  String?   @map("job_schedule_id") @db.Uuid
+  lastError      String?   @map("last_error")
+  result         Json?
+  finishedAt     DateTime? @map("finished_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  company        Company      @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  history        JobAttempt[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, idempotencyKey])
+  @@index([status, runAt, priority])
+  @@index([companyId, status])
+  @@map("jobs")
+}
+
+/// One row per attempt of a job.
+model JobAttempt {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId  String    @map("company_id") @db.Uuid
+  jobId      String    @map("job_id") @db.Uuid
+  attempt    Int
+  workerId   String    @map("worker_id")
+  /// running | succeeded | failed | dead | lease_expired | released
+  status     String    @default("running")
+  error      String?
+  startedAt  DateTime  @default(now()) @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  job        Job       @relation(fields: [companyId, jobId], references: [companyId, id], onDelete: Cascade)
+
+  @@index([companyId, jobId])
+  @@map("job_attempts")
+}
+
+/// Deployment-wide liveness of worker processes. Holds no tenant data.
+model WorkerHeartbeat {
+  id         String   @id
+  startedAt  DateTime @default(now()) @map("started_at")
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+
+  @@map("worker_heartbeats")
+}
+
+// --- Automation engine (see docs/AUTOMATION_ENGINE_DESIGN.md) ---
+
+model AutomationRule {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId           String    @map("company_id") @db.Uuid
+  ruleType            String    @map("rule_type")
+  name                String
+  enabled             Boolean   @default(false)
+  trigger             String    @default("schedule")
+  /// { frequency: "interval" | "daily" | "weekdays", intervalMinutes?, time? }
+  schedule            Json      @default("{}")
+  conditions          Json      @default("{}")
+  recipientConfig     Json      @default("{}") @map("recipient_config")
+  emailEnabled        Boolean   @default(true) @map("email_enabled")
+  inAppEnabled        Boolean   @default(true) @map("in_app_enabled")
+  inAppSeverity       String    @default("warning") @map("in_app_severity")
+  deliveryMode        String    @default("individual") @map("delivery_mode")
+  /// [{ afterHours, recipientConfig, severity }]
+  escalation          Json      @default("[]")
+  retryPolicy         Json      @default("{\"maxAttempts\":3}") @map("retry_policy")
+  version             Int       @default(1)
+  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  archivedAt          DateTime? @map("archived_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  company             Company               @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  executions          AutomationExecution[]
+  deliveries          AutomationDelivery[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, ruleType, name])
+  @@index([companyId, enabled])
+  @@map("automation_rules")
+}
+
+model AutomationExecution {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId      String    @map("company_id") @db.Uuid
+  ruleId         String    @map("rule_id") @db.Uuid
+  ruleVersion    Int       @map("rule_version")
+  ruleSnapshot   Json      @default("{}") @map("rule_snapshot")
+  /// No foreign key: executions outlive pruned jobs
+  jobId          String?   @map("job_id") @db.Uuid
+  triggerKind    String    @map("trigger_kind")
+  scheduledFor   DateTime  @map("scheduled_for")
+  dedupKey       String    @map("dedup_key")
+  /// queued | running | succeeded | partial | failed | skipped
+  status         String    @default("queued")
+  startedAt      DateTime? @map("started_at")
+  finishedAt     DateTime? @map("finished_at")
+  attemptCount   Int       @default(0) @map("attempt_count")
+  matchedCount   Int       @default(0) @map("matched_count")
+  deliveredCount Int       @default(0) @map("delivered_count")
+  skippedCount   Int       @default(0) @map("skipped_count")
+  result         Json?
+  lastError      String?   @map("last_error")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  company        Company              @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  rule           AutomationRule       @relation(fields: [companyId, ruleId], references: [companyId, id], onDelete: Restrict)
+  deliveries     AutomationDelivery[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, dedupKey])
+  @@index([companyId, createdAt])
+  @@map("automation_executions")
+}
+
+model AutomationDelivery {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId       String    @map("company_id") @db.Uuid
+  executionId     String    @map("execution_id") @db.Uuid
+  ruleId          String    @map("rule_id") @db.Uuid
+  entityType      String    @map("entity_type")
+  entityId        String    @map("entity_id") @db.Uuid
+  occurrenceKey   String    @map("occurrence_key")
+  step            String    @default("initial")
+  /// in_app | email
+  channel         String
+  recipientKey    String    @map("recipient_key")
+  recipientUserId String?   @map("recipient_user_id") @db.Uuid
+  dedupKey        String    @map("dedup_key")
+  /// pending | queued | delivered | failed | skipped | cancelled
+  status          String    @default("pending")
+  attemptCount    Int       @default(0) @map("attempt_count")
+  lastError       String?   @map("last_error")
+  notificationId  String?   @map("notification_id") @db.Uuid
+  emailOutboxId   String?   @map("email_outbox_id") @db.Uuid
+  resolvedAt      DateTime? @map("resolved_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  company         Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  rule            AutomationRule      @relation(fields: [companyId, ruleId], references: [companyId, id], onDelete: Restrict)
+  execution       AutomationExecution @relation(fields: [companyId, executionId], references: [companyId, id], onDelete: Restrict)
+
+  @@unique([companyId, dedupKey])
+  @@index([companyId, createdAt])
+  @@index([companyId, entityType, entityId])
+  @@index([companyId, emailOutboxId])
+  @@index([companyId, notificationId])
+  @@map("automation_deliveries")
+}
+
+model Notification {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId  String    @map("company_id") @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  type       String
+  severity   String    @default("info")
+  title      String
+  body       String
+  entityType String?   @map("entity_type")
+  entityId   String?   @map("entity_id") @db.Uuid
+  linkPath   String?   @map("link_path")
+  readAt     DateTime? @map("read_at")
+  resolvedAt DateTime? @map("resolved_at")
+  dedupKey   String    @map("dedup_key")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user       User      @relation(fields: [companyId, userId], references: [companyId, id], onDelete: Cascade)
+
+  @@unique([companyId, dedupKey])
+  @@index([companyId, userId, createdAt])
+  @@map("notifications")
 }

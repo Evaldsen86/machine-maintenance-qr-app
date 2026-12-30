@@ -22,7 +22,7 @@
 - The owner should rotate the exposed password now.
 - P0-2 (migration repair) blocks every later database step.
 - Do P1-6 before moving time registration to the API in P1-7.
-- P1-14 and P1-18 can come forward if the pilot needs email.
+- P1-14, most of P1-18 and a first slice of P2-10 (time reminders) are implemented.
 - P2-13 (UX) runs alongside steps 5–7.
 - Commercial launch also needs P2-4, P2-7, P2-8 and P2-9. Purchasing (P3-2), compliance (P3-3), e-learning (P3-4) and analytics (P3-7) are unscheduled.
 
