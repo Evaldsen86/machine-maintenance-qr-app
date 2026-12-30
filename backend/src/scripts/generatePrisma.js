@@ -9,6 +9,14 @@ const { spawnSync } = require("child_process");
 const backendRoot = path.resolve(__dirname, "../..");
 const schemaSrc = path.resolve(backendRoot, "../database/prisma/schema.prisma");
 const prismaCli = path.join(backendRoot, "node_modules", "prisma", "build", "index.js");
+const backendClientDir = path.join(backendRoot, "node_modules", ".prisma");
+const rootClientDir = path.join(backendRoot, "..", "node_modules", ".prisma");
+
+function isGeneratedClient(prismaDir) {
+  const defaultJs = path.join(prismaDir, "client", "default.js");
+  if (!fs.existsSync(defaultJs)) return false;
+  return !fs.readFileSync(defaultJs, "utf8").includes("did not initialize yet");
+}
 
 if (!fs.existsSync(prismaCli)) {
   console.error("Prisma CLI is missing. Run npm ci in backend first.");
@@ -31,9 +39,14 @@ try {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
-const src = path.join(backendRoot, "..", "node_modules", ".prisma");
-const dest = path.join(backendRoot, "node_modules", ".prisma");
-if (fs.existsSync(src)) {
-  fs.cpSync(src, dest, { recursive: true });
-  console.log("Synced .prisma client into backend/node_modules");
+// A root `npm ci` leaves an uninitialized .prisma stub. Copy from the root only
+// when that root client was actually generated and the backend client was not.
+if (!isGeneratedClient(backendClientDir) && isGeneratedClient(rootClientDir)) {
+  fs.cpSync(rootClientDir, backendClientDir, { recursive: true });
+  console.log("Synced generated .prisma client into backend/node_modules");
+}
+
+if (!isGeneratedClient(backendClientDir)) {
+  console.error("Prisma client was not generated in backend/node_modules.");
+  process.exit(1);
 }
