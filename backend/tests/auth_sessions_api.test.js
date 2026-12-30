@@ -1,6 +1,7 @@
 const request = require("supertest");
 const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
 
 const RUN_DB_TESTS =
   process.env.RUN_PHASE6A_DB_TESTS === "true" && Boolean(process.env.DATABASE_URL) && Boolean(process.env.JWT_SECRET);
@@ -105,6 +106,41 @@ describeDb("Sessions, logout and roles (integration)", () => {
     expect((await api("post", "/auth/refresh").send({ refreshToken: session.body.refreshToken })).status).toBe(401);
   });
 
+  test("logout revokes the session when the access token has expired", async () => {
+    const t = await tenant("logout-expired");
+    const session = await login(t.company.slug, t.tech.email);
+    const stored = await prisma.authSession.findFirst({ where: { userId: t.tech.id, revokedAt: null } });
+    const expired = jwt.sign(
+      { sub: t.tech.id, companyId: t.company.id, sid: stored.id, isCompanyAdmin: false },
+      process.env.JWT_SECRET,
+      { expiresIn: -30, algorithm: "HS256" }
+    );
+    const logout = await request(app)
+      .post("/api/v1/auth/logout")
+      .set("Authorization", `Bearer ${expired}`)
+      .set("Cookie", `maskiina_refresh=${session.body.refreshToken}`)
+      .send({});
+    expect(logout.status).toBe(200);
+    expect((await api("get", "/auth/me", session.body.token)).status).toBe(401);
+    expect((await api("post", "/auth/refresh").send({ refreshToken: session.body.refreshToken })).status).toBe(401);
+  });
+
+  test("parallel refreshes with the same token keep the session", async () => {
+    const t = await tenant("refresh-parallel");
+    const first = await login(t.company.slug, t.admin.email);
+    const [a, b] = await Promise.all([
+      api("post", "/auth/refresh").send({ refreshToken: first.body.refreshToken }),
+      api("post", "/auth/refresh").send({ refreshToken: first.body.refreshToken }),
+    ]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect((await api("get", "/auth/me", a.body.token)).status).toBe(200);
+    expect((await api("get", "/auth/me", b.body.token)).status).toBe(200);
+    const nextRefresh = a.body.refreshToken || b.body.refreshToken;
+    expect(nextRefresh).toBeTruthy();
+    expect((await api("post", "/auth/refresh").send({ refreshToken: nextRefresh })).status).toBe(200);
+  });
+
   test("disabled users, password changes and role changes revoke access", async () => {
     const t = await tenant("revoke");
     const adminLogin = await login(t.company.slug, t.admin.email);
@@ -163,6 +199,38 @@ describeDb("Sessions, logout and roles (integration)", () => {
     await api("delete", `/users/${t.admin.id}/roles/admin`, adminLogin.body.token).expect(200);
     const stillAdmin = await login(t.company.slug, t.admin.email);
     expect((await api("patch", `/users/${t.admin.id}`, stillAdmin.body.token).send({ isCompanyAdmin: false })).status).toBe(409);
+  });
+
+  test("concurrent administrator removals leave at least one administrator", async () => {
+    const t = await tenant("last-admin-race");
+    const hash = await bcrypt.hash(password, 12);
+    const second = await prisma.user.create({
+      data: {
+        companyId: t.company.id,
+        email: `admin2-${crypto.randomBytes(3).toString("hex")}@example.test`,
+        fullName: "Second Admin",
+        passwordHash: hash,
+        isCompanyAdmin: true,
+      },
+    });
+    const adminRole = await prisma.role.findFirst({ where: { companyId: t.company.id, code: "admin" } });
+    await prisma.userRole.create({ data: { companyId: t.company.id, userId: second.id, roleId: adminRole.id } });
+    const adminLogin = await login(t.company.slug, t.admin.email);
+    const results = await Promise.all([
+      api("patch", `/users/${t.admin.id}`, adminLogin.body.token).send({ status: "disabled" }),
+      api("patch", `/users/${second.id}`, adminLogin.body.token).send({ status: "disabled" }),
+    ]);
+    const statuses = results.map((res) => res.status).sort();
+    expect(statuses).toEqual([200, 409]);
+    const remaining = await prisma.user.count({
+      where: {
+        companyId: t.company.id,
+        deletedAt: null,
+        status: "active",
+        OR: [{ isCompanyAdmin: true }, { userRoles: { some: { role: { code: "admin", deletedAt: null } } } }],
+      },
+    });
+    expect(remaining).toBe(1);
   });
 
   test("admin role assignment stays inside the company and is audited", async () => {

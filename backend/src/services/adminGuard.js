@@ -1,6 +1,14 @@
 const { prisma } = require("../lib/prisma");
 const { ApiError } = require("../utils/apiError");
 
+// Serialize last-admin checks with the mutation so two concurrent removals
+// cannot both observe two administrators and leave the company with none.
+const withCompanyAdminLock = (companyId, fn) =>
+  prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM companies WHERE id = ${companyId}::uuid FOR UPDATE`;
+    return fn(tx);
+  });
+
 const adminWhere = (companyId) => ({
   companyId,
   deletedAt: null,
@@ -22,4 +30,4 @@ const assertNotLastAdmin = async ({ companyId, user, nextIsAdmin, nextStatus, tx
   if (remaining <= 1) throw new ApiError(409, "The last administrator cannot be removed");
 };
 
-module.exports = { countActiveAdmins, userIsAdmin, assertNotLastAdmin };
+module.exports = { countActiveAdmins, userIsAdmin, assertNotLastAdmin, withCompanyAdminLock };

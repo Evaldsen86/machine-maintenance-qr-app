@@ -2,7 +2,7 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const env = require("../../config/env");
 const { prisma } = require("../../lib/prisma");
-const { signAccessToken } = require("../../utils/jwt");
+const { signAccessToken, verifyAccessToken } = require("../../utils/jwt");
 const { ApiError } = require("../../utils/apiError");
 const { capabilitiesFor } = require("../../utils/accessControl");
 const { asyncHandler } = require("../../middleware/asyncHandler");
@@ -11,7 +11,14 @@ const { requireAuth } = require("../../middleware/auth");
 const { createRateLimiter } = require("../../middleware/rateLimit");
 const { loginBodySchema, refreshBodySchema, changePasswordBodySchema } = require("../../validators/authSchemas");
 const { recordAuditLog } = require("../../services/auditLogService");
-const { createSession, rotateRefreshToken, revokeSession, revokeUserSessions } = require("../../services/sessionService");
+const {
+  createSession,
+  rotateRefreshToken,
+  findSessionByRefreshToken,
+  loadActiveSession,
+  revokeSession,
+  revokeUserSessions,
+} = require("../../services/sessionService");
 const { readCookie, refreshCookie, sessionHintCookie } = require("../../utils/cookies");
 const { parseDurationMs } = require("../../utils/duration");
 
@@ -163,30 +170,49 @@ router.post(
       where: { id: rotated.user.id },
       include: { userRoles: { where: { role: { deletedAt: null } }, include: { role: true, permission: true } } },
     });
-    setRefreshCookie(res, rotated.refreshToken);
+    if (rotated.refreshToken) setRefreshCookie(res, rotated.refreshToken);
     const auth = authFromUser(user);
     res.json({
       success: true,
       token: signAccessToken(user, rotated.session.id),
-      refreshToken: rotated.refreshToken,
+      ...(rotated.refreshToken ? { refreshToken: rotated.refreshToken } : {}),
       user: serializeUser(user, auth),
     });
   })
 );
 
+const sessionFromAccessToken = async (req) => {
+  const header = req.headers.authorization;
+  if (!header || typeof header !== "string") return null;
+  const [scheme, token] = header.split(" ");
+  if (scheme !== "Bearer" || !token) return null;
+  try {
+    const payload = verifyAccessToken(token);
+    if (typeof payload.sub !== "string" || typeof payload.companyId !== "string" || typeof payload.sid !== "string") {
+      return null;
+    }
+    return loadActiveSession(payload.sid, payload.sub, payload.companyId);
+  } catch {
+    return null;
+  }
+};
+
 router.post(
   "/logout",
-  requireAuth,
   asyncHandler(async (req, res) => {
-    await revokeSession(req.auth.sessionId, "logout");
-    await recordAuditLog({
-      companyId: req.auth.companyId,
-      actorUserId: req.auth.userId,
-      action: "logout",
-      entityType: "session",
-      entityId: req.auth.sessionId,
-      ...auditMeta(req),
-    });
+    // An expired access token must not leave the refresh cookie usable.
+    const session = (await sessionFromAccessToken(req)) || (await findSessionByRefreshToken(readRefreshToken(req)));
+    if (session && !session.revokedAt) {
+      await revokeSession(session.id, "logout");
+      await recordAuditLog({
+        companyId: session.companyId,
+        actorUserId: session.userId,
+        action: "logout",
+        entityType: "session",
+        entityId: session.id,
+        ...auditMeta(req),
+      });
+    }
     clearRefreshCookie(res);
     res.json({ success: true });
   })

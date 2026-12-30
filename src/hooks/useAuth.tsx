@@ -146,7 +146,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = async () => {
     if (isApiConfigured()) {
       try {
-        await apiRequest("/auth/logout", { method: "POST", body: {}, retryOnUnauthorized: false });
+        await apiRequest("/auth/logout", { method: "POST", body: {}, auth: false, retryOnUnauthorized: false });
       } catch {
         // The browser session is cleared even if the server call fails.
       }

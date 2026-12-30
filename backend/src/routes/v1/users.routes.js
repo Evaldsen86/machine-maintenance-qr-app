@@ -18,7 +18,7 @@ const { resetPasswordBodySchema } = require("../../validators/authSchemas");
 const { ApiError } = require("../../utils/apiError");
 const { recordAuditLog } = require("../../services/auditLogService");
 const { revokeUserSessions } = require("../../services/sessionService");
-const { assertNotLastAdmin, userIsAdmin } = require("../../services/adminGuard");
+const { assertNotLastAdmin, userIsAdmin, withCompanyAdminLock } = require("../../services/adminGuard");
 
 const router = express.Router();
 
@@ -48,8 +48,8 @@ const serializeUser = (user, includePrivate) => {
   };
 };
 
-const loadCompanyUser = async (req) => {
-  const user = await prisma.user.findFirst({
+const loadCompanyUser = async (req, tx) => {
+  const user = await (tx || prisma).user.findFirst({
     where: withTenantScope({ id: req.params.id, deletedAt: null }, req),
     include: roleInclude,
   });
@@ -129,22 +129,25 @@ router.patch(
   requireAdmin,
   validate({ params: userIdParamSchema, body: updateUserBodySchema }),
   asyncHandler(async (req, res) => {
-    const user = await loadCompanyUser(req);
-    const nextIsAdmin =
-      req.body.isCompanyAdmin === undefined
-        ? userIsAdmin(user)
-        : Boolean(req.body.isCompanyAdmin) || user.userRoles.some((ur) => ur.role.code === "admin");
-    await assertNotLastAdmin({
-      companyId: req.tenant.companyId,
-      user,
-      nextIsAdmin,
-      nextStatus: req.body.status,
-    });
-
-    const updated = await prisma.user.update({
-      where: { id: user.id },
-      data: req.body,
-      include: roleInclude,
+    const { user, updated } = await withCompanyAdminLock(req.tenant.companyId, async (tx) => {
+      const user = await loadCompanyUser(req, tx);
+      const nextIsAdmin =
+        req.body.isCompanyAdmin === undefined
+          ? userIsAdmin(user)
+          : Boolean(req.body.isCompanyAdmin) || user.userRoles.some((ur) => ur.role.code === "admin");
+      await assertNotLastAdmin({
+        companyId: req.tenant.companyId,
+        user,
+        nextIsAdmin,
+        nextStatus: req.body.status,
+        tx,
+      });
+      const updated = await tx.user.update({
+        where: { id: user.id },
+        data: req.body,
+        include: roleInclude,
+      });
+      return { user, updated };
     });
 
     if (req.body.status && req.body.status !== user.status) {
@@ -207,20 +210,24 @@ router.delete(
   requireAdmin,
   validate({ params: roleCodeParamSchema }),
   asyncHandler(async (req, res) => {
-    const user = await loadCompanyUser(req);
-    if (req.params.roleCode === "admin") {
-      await assertNotLastAdmin({
-        companyId: req.tenant.companyId,
-        user,
-        nextIsAdmin: Boolean(user.isCompanyAdmin),
+    const { user, roleCode } = await withCompanyAdminLock(req.tenant.companyId, async (tx) => {
+      const user = await loadCompanyUser(req, tx);
+      if (req.params.roleCode === "admin") {
+        await assertNotLastAdmin({
+          companyId: req.tenant.companyId,
+          user,
+          nextIsAdmin: Boolean(user.isCompanyAdmin),
+          tx,
+        });
+      }
+      const role = await tx.role.findFirst({
+        where: { companyId: req.tenant.companyId, code: req.params.roleCode, deletedAt: null },
       });
-    }
-    const role = await prisma.role.findFirst({
-      where: { companyId: req.tenant.companyId, code: req.params.roleCode, deletedAt: null },
-    });
-    if (!role) throw new ApiError(404, "Role not found");
-    await prisma.userRole.deleteMany({
-      where: { companyId: req.tenant.companyId, userId: user.id, roleId: role.id },
+      if (!role) throw new ApiError(404, "Role not found");
+      await tx.userRole.deleteMany({
+        where: { companyId: req.tenant.companyId, userId: user.id, roleId: role.id },
+      });
+      return { user, roleCode: role.code };
     });
     await revokeUserSessions(user.id, "role_change");
     await recordAuditLog({
@@ -230,7 +237,7 @@ router.delete(
       action: "unassign",
       entityType: "user_role",
       entityId: user.id,
-      details: { roleCode: role.code },
+      details: { roleCode },
     });
     const updated = await loadCompanyUser(req);
     res.json({ success: true, data: serializeUser(updated, true) });

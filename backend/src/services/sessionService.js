@@ -76,30 +76,10 @@ const loadActiveSession = async (sessionId, userId, companyId) => {
   });
 };
 
-const rotateRefreshToken = async ({ refreshToken, req }) => {
-  if (!refreshToken || typeof refreshToken !== "string") {
+const loadSessionUser = async (session) => {
+  if (!session || session.revokedAt || session.expiresAt <= new Date()) {
     throw new ApiError(401, "Invalid or expired token");
   }
-  const tokenHash = hashToken(refreshToken);
-  const stored = await prisma.authRefreshToken.findUnique({
-    where: { tokenHash },
-    include: { session: true },
-  });
-  if (!stored) throw new ApiError(401, "Invalid or expired token");
-
-  const session = stored.session;
-  if (stored.usedAt) {
-    // Parallel tabs can present the previous cookie before Set-Cookie lands.
-    // A reuse outside that short window still revokes the whole family.
-    if (Date.now() - stored.usedAt.getTime() > env.refreshReuseGraceMs) {
-      await revokeFamily(session.familyId, "refresh_reuse");
-    }
-    throw new ApiError(401, "Invalid or expired token");
-  }
-  if (session.revokedAt || session.expiresAt <= new Date()) {
-    throw new ApiError(401, "Invalid or expired token");
-  }
-
   const user = await prisma.user.findFirst({
     where: {
       id: session.userId,
@@ -113,17 +93,57 @@ const rotateRefreshToken = async ({ refreshToken, req }) => {
     await revokeSession(session.id, "user_inactive");
     throw new ApiError(401, "Invalid or expired token");
   }
+  return user;
+};
+
+const withinReuseGrace = (usedAt) =>
+  Boolean(usedAt) && Date.now() - usedAt.getTime() <= env.refreshReuseGraceMs;
+
+// A second tab can present the previous cookie before the replacement Set-Cookie lands.
+// Inside the grace window that request still receives an access token and leaves the
+// session alone. The shared cookie jar keeps the winner's refresh cookie.
+const resumeWithinGrace = async (stored) => {
+  if (!stored?.usedAt) throw new ApiError(401, "Invalid or expired token");
+  if (!withinReuseGrace(stored.usedAt)) {
+    await revokeFamily(stored.session.familyId, "refresh_reuse");
+    throw new ApiError(401, "Invalid or expired token");
+  }
+  const user = await loadSessionUser(stored.session);
+  return { user, session: stored.session, refreshToken: null, expiresAt: stored.session.expiresAt };
+};
+
+const findSessionByRefreshToken = async (refreshToken) => {
+  if (!refreshToken || typeof refreshToken !== "string") return null;
+  const stored = await prisma.authRefreshToken.findUnique({
+    where: { tokenHash: hashToken(refreshToken) },
+    include: { session: true },
+  });
+  return stored?.session || null;
+};
+
+const rotateRefreshToken = async ({ refreshToken, req }) => {
+  if (!refreshToken || typeof refreshToken !== "string") {
+    throw new ApiError(401, "Invalid or expired token");
+  }
+  const tokenHash = hashToken(refreshToken);
+  const stored = await prisma.authRefreshToken.findUnique({
+    where: { tokenHash },
+    include: { session: true },
+  });
+  if (!stored) throw new ApiError(401, "Invalid or expired token");
+
+  if (stored.usedAt) return resumeWithinGrace(stored);
+
+  const session = stored.session;
+  const user = await loadSessionUser(session);
 
   const nextToken = newRefreshToken();
-  await prisma.$transaction(async (tx) => {
+  const rotated = await prisma.$transaction(async (tx) => {
     const marked = await tx.authRefreshToken.updateMany({
       where: { id: stored.id, usedAt: null },
       data: { usedAt: new Date() },
     });
-    if (marked.count !== 1) {
-      await revokeFamily(session.familyId, "refresh_reuse", tx);
-      throw new ApiError(401, "Invalid or expired token");
-    }
+    if (marked.count !== 1) return false;
     await tx.authRefreshToken.create({
       data: {
         companyId: session.companyId,
@@ -135,7 +155,17 @@ const rotateRefreshToken = async ({ refreshToken, req }) => {
       where: { id: session.id },
       data: { lastUsedAt: new Date(), ...clientMeta(req) },
     });
+    return true;
   });
+
+  if (!rotated) {
+    const current = await prisma.authRefreshToken.findUnique({
+      where: { id: stored.id },
+      include: { session: true },
+    });
+    if (!current) throw new ApiError(401, "Invalid or expired token");
+    return resumeWithinGrace(current);
+  }
 
   return { user, session, refreshToken: nextToken, expiresAt: session.expiresAt };
 };
@@ -144,6 +174,7 @@ module.exports = {
   hashToken,
   createSession,
   rotateRefreshToken,
+  findSessionByRefreshToken,
   revokeSession,
   revokeFamily,
   revokeUserSessions,
