@@ -23,8 +23,8 @@ import {
 } from 'lucide-react';
 import { translateType } from '@/utils/equipmentTranslations';
 import { getStatusDetails } from '@/utils/equipmentTranslations';
-import { mockUsers } from '@/data/mockData';
 import { addDays, formatDateTime, formatDuration } from '@/utils/dateUtils';
+import { useAssigneeName } from '@/hooks/useAssigneeName';
 import { formatCurrency } from '@/utils/currencyUtils';
 import InvoiceGenerator from '@/components/invoice/InvoiceGenerator';
 import InvoicePreview from '@/components/invoice/InvoicePreview';
@@ -362,10 +362,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     }
   };
 
-  const getUserName = (userId: string) => {
-    const user = mockUsers.find(u => u.id === userId);
-    return user?.name || userId;
-  };
+  const getUserName = useAssigneeName();
 
   const totalTime = timeEntries
     .filter(entry => entry.status === 'completed' || entry.status === 'approved')

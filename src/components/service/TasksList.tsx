@@ -39,6 +39,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useAuth } from '@/hooks/useAuth';
 import { mockUsers } from '@/data/mockData';
 import { formatTaskAssignees } from '@/utils/taskAssignees';
+import { useAssigneeName } from '@/hooks/useAssigneeName';
 import { toast } from "@/components/ui/use-toast";
 
 interface TasksListProps {
@@ -63,10 +64,8 @@ const TasksList: React.FC<TasksListProps> = ({ tasks: rawTasks, onTaskComplete }
     u.role === 'admin'
   );
 
-  const assigneeDisplay = (task: Task) =>
-    formatTaskAssignees(task, (id) =>
-      mockUsers.find((u) => u.id === id || u.name === id)?.name ?? id
-    );
+  const resolveAssigneeName = useAssigneeName();
+  const assigneeDisplay = (task: Task) => formatTaskAssignees(task, resolveAssigneeName);
   
   const handleOpenCompleteDialog = (task: Task) => {
     setSelectedTask(task);

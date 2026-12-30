@@ -18,8 +18,8 @@ import {
 } from 'lucide-react';
 import { translateType } from '@/utils/equipmentTranslations';
 import { getStatusDetails } from '@/utils/equipmentTranslations';
-import { mockUsers } from '@/data/mockData';
 import { formatCurrency } from '@/utils/currencyUtils';
+import { useAssigneeName } from '@/hooks/useAssigneeName';
 import TaskDialog from '@/components/dashboard/TaskDialog';
 import TaskForm from '@/components/service/TaskForm';
 import { formatTaskAssignees } from '@/utils/taskAssignees';
@@ -61,10 +61,7 @@ const MachineTasksList: React.FC<MachineTasksListProps> = ({ machine, onTaskUpda
     }
   };
 
-  const getUserName = (userId: string) => {
-    const user = mockUsers.find(u => u.id === userId);
-    return user?.name || userId;
-  };
+  const getUserName = useAssigneeName();
 
   const handleTaskClick = (task: Task) => {
     setSelectedTask(task);

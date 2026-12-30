@@ -25,8 +25,8 @@ import { translateType } from '@/utils/equipmentTranslations';
 import { getStatusDetails } from '@/utils/equipmentTranslations';
 import { formatCurrency } from '@/utils/currencyUtils';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { mockUsers } from '@/data/mockData';
 import { formatTaskAssignees } from '@/utils/taskAssignees';
+import { useAssigneeName } from '@/hooks/useAssigneeName';
 import TaskWorkflow from './TaskWorkflow';
 import TaskDialog from './TaskDialog';
 
@@ -123,10 +123,7 @@ const TaskOverview: React.FC<TaskOverviewProps> = ({ machines, onTaskUpdate }) =
     }
   };
 
-  const getUserName = (userId: string) => {
-    const user = mockUsers.find(u => u.id === userId);
-    return user?.name || userId;
-  };
+  const getUserName = useAssigneeName();
 
   const handleTaskClick = (task: Task, machine: Machine) => {
     setSelectedTask(task);
