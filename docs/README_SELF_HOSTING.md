@@ -10,7 +10,7 @@ Run Maskiina.gl on the company server with Docker Compose, PostgreSQL and Nginx.
 ## Configure
 1. Copy `.env.example` to `.env`.
 2. Replace placeholder secrets. `JWT_SECRET` must be a random value of at least 32 characters. Production startup rejects `change-me` values.
-3. Set `APP_PUBLIC_URL` and `CORS_ORIGIN` to the HTTPS URL users will open.
+3. Set `APP_PUBLIC_URL` and `CORS_ORIGIN` to the HTTPS URL users will open. If `HTTPS_PORT` is not 443, include that port in both URLs, for example `https://localhost:8443`.
 4. Keep `.env` out of git.
 
 Generate secrets locally, for example:
@@ -51,7 +51,7 @@ Set `SEED_PASSWORD` or `SEED_ADMIN_PASSWORD` in the backend environment first. T
 - Backend port 3000
 - Optional MinIO ports
 
-Only Nginx is reachable from the host.
+Only Nginx is reachable from the host. PostgreSQL stays on an internal network. The backend and worker also join the egress network so they can reach an external SMTP relay.
 
 ## Logs
 Nginx access logs redact public QR tokens in `/q/<token>` and `/api/v1/public/qr/<token>`, including the Referer header. The backend already redacts the same tokens.

@@ -19,6 +19,7 @@ FROM nginx:1.27-alpine AS runtime
 RUN apk add --no-cache openssl curl
 
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/nginx.conf /etc/nginx/maskiina.conf.template
 COPY docker/nginx-entrypoint.sh /docker-entrypoint.d/40-maskiina-certs.sh
 COPY --from=build /app/dist /usr/share/nginx/html
 

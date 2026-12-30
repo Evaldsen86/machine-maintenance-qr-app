@@ -10,9 +10,8 @@ COPY backend/package.json backend/package-lock.json ./
 RUN npm ci
 
 COPY database/prisma /app/database/prisma
-RUN npx prisma generate --schema /app/database/prisma/schema.prisma
-
 COPY backend/src ./src
+RUN npm run prisma:generate
 
 RUN mkdir -p /data/uploads \
   && chown -R node:node /app /data/uploads
