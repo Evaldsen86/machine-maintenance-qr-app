@@ -21,6 +21,7 @@ describe("Email notifications API (integration)", () => {
   const { app } = require("../src/app");
   const { prisma } = require("../src/lib/prisma");
   const { setEmailProviderForTests, processEmailOutbox } = require("../src/email/emailDispatcher");
+  const { claimDueEmails } = require("../src/email/emailOutboxService");
   const { resolveRecipients } = require("../src/email/recipientResolver");
   const { NOTIFICATION_TYPES } = require("../src/email/notificationTypes");
 
@@ -335,5 +336,106 @@ describe("Email notifications API (integration)", () => {
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body.data)).toBe(true);
     expect(res.body.data.every((r) => !r.recipientEmail?.includes("@other.local"))).toBe(true);
+  });
+
+  test("concurrent claimDueEmails never double-claims the same row", async () => {
+    await prisma.emailOutbox.deleteMany({ where: { companyId } });
+
+    const created = [];
+    for (let i = 0; i < 8; i += 1) {
+      created.push(
+        await prisma.emailOutbox.create({
+          data: {
+            companyId,
+            notificationType: NOTIFICATION_TYPES.TIME_ENTRY_SUBMITTED,
+            entityType: "time_entry",
+            entityId: null,
+            recipientEmail: `concurrent-${i}@example.com`,
+            subject: `Concurrent ${i}`,
+            bodyText: "body",
+            status: "pending",
+            scheduledAt: new Date(Date.now() - 1000),
+            maxAttempts: 3,
+            idempotencyKey: `concurrent-claim-${companyId}-${Date.now()}-${i}`,
+          },
+        })
+      );
+    }
+
+    const [batchA, batchB] = await Promise.all([
+      claimDueEmails(8),
+      claimDueEmails(8),
+    ]);
+
+    const idsA = batchA.map((r) => r.id);
+    const idsB = batchB.map((r) => r.id);
+    const overlap = idsA.filter((id) => idsB.includes(id));
+    expect(overlap).toEqual([]);
+    expect(new Set([...idsA, ...idsB]).size).toBe(created.length);
+    expect(idsA.length + idsB.length).toBe(created.length);
+
+    const processing = await prisma.emailOutbox.findMany({
+      where: { id: { in: created.map((r) => r.id) } },
+    });
+    expect(processing.every((r) => r.status === "processing")).toBe(true);
+    expect(processing.every((r) => r.attemptCount === 1)).toBe(true);
+  });
+
+  test("exhausted stale processing is failed without provider call and visible to admin", async () => {
+    let providerCalls = 0;
+    setEmailProviderForTests({
+      name: "counting",
+      async send() {
+        providerCalls += 1;
+        return { messageId: "should-not-send" };
+      },
+    });
+
+    const row = await prisma.emailOutbox.create({
+      data: {
+        companyId,
+        notificationType: NOTIFICATION_TYPES.TIME_ENTRY_SUBMITTED,
+        entityType: "time_entry",
+        entityId: null,
+        recipientEmail: "exhausted@example.com",
+        subject: "Exhausted stale",
+        bodyText: "body",
+        status: "processing",
+        // Already used all attempts; crash left it processing.
+        attemptCount: 3,
+        maxAttempts: 3,
+        scheduledAt: new Date(Date.now() - 60_000),
+        updatedAt: new Date(Date.now() - 60 * 60 * 1000),
+        lastError: "Recovered from interrupted send (stale processing)",
+        idempotencyKey: `exhausted-stale-${companyId}-${Date.now()}`,
+      },
+    });
+
+    // Temporarily shorten stale window via direct claim eligibility (updatedAt already old).
+    const result = await processEmailOutbox(10);
+    expect(providerCalls).toBe(0);
+    expect(result.failed).toBeGreaterThanOrEqual(1);
+
+    const fresh = await prisma.emailOutbox.findUnique({ where: { id: row.id } });
+    expect(fresh.status).toBe("failed");
+    expect(fresh.attemptCount).toBe(4); // reclaim incremented
+    expect(fresh.lastError).toMatch(/Max attempts exceeded|interrupted send/i);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: {
+        companyId,
+        entityType: "email_outbox",
+        entityId: row.id,
+        action: "status_change",
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(audit).toBeTruthy();
+
+    const list = await request(app)
+      .get("/api/v1/email-outbox")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.some((r) => r.id === row.id && r.status === "failed")).toBe(true);
   });
 });

@@ -74,7 +74,8 @@ Configure in `backend/.env` (never `VITE_*`):
 | `EMAIL_PROVIDER` | `console` or `smtp` | `console` |
 | `EMAIL_FROM` | From header | `Maskiina <noreply@…>` |
 | `EMAIL_REPLY_TO` | Optional | empty |
-| `EMAIL_MAX_ATTEMPTS` | Retry limit | `3` |
+| `EMAIL_MAX_ATTEMPTS` | Max provider send attempts per outbox row (1–20) | `3` |
+| `EMAIL_PROCESSING_STALE_MS` | Reclaim stuck `processing` after this many ms (min 30000) | `300000` (5 min) |
 | `EMAIL_PROCESS_ON_ENQUEUE` | Process immediately after enqueue | `true` |
 | `EMAIL_JOB_SECRET` | Secret for internal process endpoint | random |
 | `APP_PUBLIC_URL` | Base URL for links in emails | `http://localhost:5173` |
@@ -161,10 +162,38 @@ Cross-company user IDs are rejected on save. Role/user resolution always filters
 ## Retry behaviour
 
 1. Outbox row starts as `pending`
-2. Dispatcher claims → `processing`, increments `attemptCount`
-3. On success → `sent`
-4. On failure → `failed`, stores `lastError`, schedules next try (`1m`, `5m`, `30m` backoff)
-5. After `maxAttempts`, remains `failed` for admin review
+2. Dispatcher **atomically claims** rows (`SELECT … FOR UPDATE SKIP LOCKED`) → `processing`, increments `attemptCount`, refreshes `updated_at`
+3. Provider send runs only when `attemptCount <= maxAttempts` (because the increment happens *before* send)
+4. On success → `sent` (+ `provider_message_id` when available)
+5. On failure → `failed`, stores `lastError`, schedules next try (`1m`, `5m`, `30m` backoff)
+6. After `maxAttempts` successful claims that have already attempted send, further failed rows are not reclaimable
+7. Rows left in `processing` (worker crash) are **reclaimed** after `EMAIL_PROCESSING_STALE_MS` (default 5 minutes, minimum 30 seconds). Reclaim increments `attemptCount` again. If that exceeds `maxAttempts`, the row is marked `failed` **without** another provider call
+
+### Attempt-count examples (`maxAttempts = 3`)
+
+| After claim `attemptCount` | Action |
+|----------------------------|--------|
+| 1, 2, or 3 | Call provider (`send`) |
+| 4+ (stale reclaim past budget) | `failed`, no provider call |
+
+The comparison after claim is `attemptCount > maxAttempts` ⇔ skip send. Using `>=` would incorrectly skip the final allowed send.
+
+### Concurrent workers
+
+Claiming uses a PostgreSQL transaction with `FOR UPDATE SKIP LOCKED`, so two workers cannot claim the same outbox row. Conditional updates alone (select then update) are **not** used as the primary concurrency control.
+
+### Delivery semantics (at-least-once)
+
+SMTP (and most providers) provide **at-least-once** delivery from the application’s point of view, not exactly-once.
+
+If the provider accepts the message and the process crashes **before** `markSent`, stale recovery may call the provider again. The outbox `idempotency_key` prevents duplicate *rows*, not duplicate *SMTP submissions*.
+
+Correlation headers are attached for ops / provider logs (not a dedupe guarantee):
+
+- `X-Maskiina-Outbox-Id` — stable outbox UUID
+- `X-Maskiina-Idempotency-Key` — enqueue key
+- `X-Maskiina-Notification-Type`
+- `X-Maskiina-Entity-Ref` when entity ids exist
 
 Manual / cron processing:
 

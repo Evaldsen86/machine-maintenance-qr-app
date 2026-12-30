@@ -1,6 +1,7 @@
 const env = require("../config/env");
 const { createEmailProvider } = require("./providers");
-const { claimDueEmails, markSent, markFailed } = require("./emailOutboxService");
+const outboxService = require("./emailOutboxService");
+const { processClaimedOutboxRow } = require("./emailRowProcessor");
 
 let provider = null;
 let processing = false;
@@ -10,50 +11,48 @@ const getProvider = () => {
   return provider;
 };
 
-/** Test helper — inject mock provider */
 const setEmailProviderForTests = (p) => {
   provider = p;
 };
 
 /**
- * Process due outbox messages. Safe to call concurrently (claim uses conditional update).
- * @returns {Promise<{ processed: number, sent: number, failed: number, skipped?: boolean }>}
+ * Process due outbox messages.
+ * Concurrent safety across processes comes from claimDueEmails (SKIP LOCKED).
+ *
+ * @param {number} [limit]
+ * @param {object} [deps] test injection
  */
-const processEmailOutbox = async (limit = 20) => {
-  if (processing) return { processed: 0, sent: 0, failed: 0, skipped: true };
-  processing = true;
+const processEmailOutbox = async (limit = 20, deps = {}) => {
+  const usingInjectedClaim = Boolean(deps.claimDueEmails);
+  if (!usingInjectedClaim && processing) {
+    return { processed: 0, sent: 0, failed: 0, skipped: true };
+  }
+  if (!usingInjectedClaim) processing = true;
   let sent = 0;
   let failed = 0;
 
   try {
-    const rows = await claimDueEmails(limit);
-    const mailer = getProvider();
+    const claim = deps.claimDueEmails || outboxService.claimDueEmails;
+    const rows = await claim(limit);
+    const mailer = deps.provider || getProvider();
+    const hooks = {
+      markSent: deps.markSent || outboxService.markSent,
+      markFailed: deps.markFailed || outboxService.markFailed,
+      buildSendHeaders: deps.buildSendHeaders || outboxService.buildSendHeaders,
+    };
 
     for (const row of rows) {
-      try {
-        const result = await mailer.send({
-          to: row.recipientEmail,
-          subject: row.subject,
-          text: row.bodyText,
-          html: row.bodyHtml || undefined,
-        });
-        await markSent(row, result.messageId);
-        sent += 1;
-      } catch (err) {
-        await markFailed(row, err.message || String(err));
-        failed += 1;
-      }
+      const result = await processClaimedOutboxRow(row, mailer, hooks);
+      if (result.sent) sent += 1;
+      if (result.failed) failed += 1;
     }
 
     return { processed: rows.length, sent, failed };
   } finally {
-    processing = false;
+    if (!usingInjectedClaim) processing = false;
   }
 };
 
-/**
- * Fire-and-forget after enqueue. Never throws to callers.
- */
 const processEmailOutboxAsync = () => {
   if (!env.email.processOnEnqueue) return;
   setImmediate(() => {
@@ -66,6 +65,7 @@ const processEmailOutboxAsync = () => {
 module.exports = {
   processEmailOutbox,
   processEmailOutboxAsync,
+  processClaimedOutboxRow,
   setEmailProviderForTests,
   getProvider,
 };

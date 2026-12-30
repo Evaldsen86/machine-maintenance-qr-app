@@ -1,5 +1,9 @@
 const path = require("path");
 const dotenv = require("dotenv");
+const {
+  parseProcessingStaleMs,
+  parseMaxAttempts,
+} = require("../email/emailAttemptPolicy");
 
 dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 
@@ -33,6 +37,8 @@ if (emailEnabled && emailProvider === "smtp") {
   }
 }
 
+const warn = (msg) => console.warn(msg);
+
 module.exports = {
   nodeEnv: process.env.NODE_ENV || "development",
   port: Number(process.env.PORT || process.env.BACKEND_PORT || 3000),
@@ -46,7 +52,10 @@ module.exports = {
     provider: emailProvider,
     from: process.env.EMAIL_FROM || "Maskiina <noreply@localhost>",
     replyTo: process.env.EMAIL_REPLY_TO || "",
-    maxAttempts: Number(process.env.EMAIL_MAX_ATTEMPTS || 3),
+    maxAttempts: parseMaxAttempts(process.env.EMAIL_MAX_ATTEMPTS, { warn }),
+    processingStaleMs: parseProcessingStaleMs(process.env.EMAIL_PROCESSING_STALE_MS, {
+      warn,
+    }),
     processOnEnqueue: parseBool(process.env.EMAIL_PROCESS_ON_ENQUEUE, true),
     jobSecret: process.env.EMAIL_JOB_SECRET || "",
     smtp: {
