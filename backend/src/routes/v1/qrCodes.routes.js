@@ -27,7 +27,7 @@ router.post(
   "/validate",
   requireCapability("readMachines"),
   validate({ body: s.validateQrBodySchema }),
-  ok((req) => service.resolveInternal(req.auth, req.body.qrToken))
+  ok((req) => service.resolveInternal(req.auth, req.body.qrToken, req))
 );
 
 router.get("/settings", manage, ok((req) => service.getSettings(req.auth.companyId)));

@@ -34,7 +34,8 @@ import {
   Clock,
   Zap,
   Users,
-  Wallet
+  Wallet,
+  ScrollText
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { canRegisterTime as demoCanRegisterTime, canAccessInventory as demoCanAccessInventory, canAccessInvoices as demoCanAccessInvoices } from '@/utils/rolePermissions';
@@ -66,6 +67,7 @@ const Navbar: React.FC = () => {
       ? Boolean(user?.capabilities?.readInvoices) || demoCanAccessInvoices(role)
       : isDemoMode && demoCanAccessInvoices(role);
   const canOpenUsers = isAuthenticated && (isDemoMode ? canManageUsers() : Boolean(user?.capabilities?.manageUsers) || user?.role === 'admin');
+  const canOpenAudit = isAuthenticated && user?.role === 'admin';
   const homeLabel = 'Dashboard';
 
   const isActive = (path: string) => {
@@ -295,6 +297,19 @@ const Navbar: React.FC = () => {
                           Brugere
                         </Link>
                       </SheetClose>}
+                      {canOpenAudit && <SheetClose asChild>
+                        <Link
+                          to="/revisionslog"
+                          className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm ${
+                            isActive('/revisionslog')
+                              ? 'bg-primary text-primary-foreground'
+                              : 'hover:bg-secondary'
+                          }`}
+                        >
+                          <ScrollText className="h-4 w-4" />
+                          Revisionslog
+                        </Link>
+                      </SheetClose>}
                     </>
                   )}
                 </nav>
@@ -433,6 +448,17 @@ const Navbar: React.FC = () => {
                       <div className="flex items-center gap-1">
                         <UserCog className="h-4 w-4 mr-1" />
                         Brugere
+                      </div>
+                    </Link>}
+                    {canOpenAudit && <Link
+                      to="/revisionslog"
+                      className={`text-sm font-medium transition-colors hover:text-primary ${
+                        isActive('/revisionslog') ? 'text-primary' : 'text-muted-foreground'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1">
+                        <ScrollText className="h-4 w-4 mr-1" />
+                        Revisionslog
                       </div>
                     </Link>}
                   </>

@@ -85,8 +85,8 @@ const clearRefreshCookie = (res) => {
 
 const readRefreshToken = (req) => req.body?.refreshToken || readCookie(req.headers.cookie, env.refreshCookieName);
 
-const issueSessionResponse = async (req, res, user) => {
-  const { session, refreshToken } = await createSession({ user, req });
+const issueSessionResponse = async (req, res, user, sessionBundle) => {
+  const { session, refreshToken } = sessionBundle || (await createSession({ user, req }));
   const auth = authFromUser(user);
   setRefreshCookie(res, refreshToken);
   return {
@@ -144,18 +144,23 @@ router.post(
     const matches = user ? await bcrypt.compare(password, user.passwordHash) : (await bcrypt.compare(password, DUMMY_HASH), false);
     if (!matches) await fail(user);
 
-    await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-    await recordAuditLog({
-      companyId: company.id,
-      actorUserId: user.id,
-      action: "login",
-      entityType: "session",
-      entityId: user.id,
-      details: { success: true },
-      ...auditMeta(req),
+    const sessionBundle = await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+      const created = await createSession({ user, req, tx });
+      await recordAuditLog({
+        tx,
+        companyId: company.id,
+        actorUserId: user.id,
+        action: "login",
+        entityType: "session",
+        entityId: created.session.id,
+        details: { success: true },
+        ...auditMeta(req),
+      });
+      return created;
     });
 
-    res.json(await issueSessionResponse(req, res, user));
+    res.json(await issueSessionResponse(req, res, user, sessionBundle));
   })
 );
 
@@ -203,14 +208,17 @@ router.post(
     // An expired access token must not leave the refresh cookie usable.
     const session = (await sessionFromAccessToken(req)) || (await findSessionByRefreshToken(readRefreshToken(req)));
     if (session && !session.revokedAt) {
-      await revokeSession(session.id, "logout");
-      await recordAuditLog({
-        companyId: session.companyId,
-        actorUserId: session.userId,
-        action: "logout",
-        entityType: "session",
-        entityId: session.id,
-        ...auditMeta(req),
+      await prisma.$transaction(async (tx) => {
+        await revokeSession(session.id, "logout", tx);
+        await recordAuditLog({
+          tx,
+          companyId: session.companyId,
+          actorUserId: session.userId,
+          action: "logout",
+          entityType: "session",
+          entityId: session.id,
+          ...auditMeta(req),
+        });
       });
     }
     clearRefreshCookie(res);
@@ -245,20 +253,23 @@ router.post(
       throw new ApiError(400, "New password must be different");
     }
     const passwordHash = await bcrypt.hash(req.body.newPassword, 12);
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { passwordHash, mustChangePassword: false },
-    });
-    await revokeUserSessions(user.id, "password_change");
-    await recordAuditLog({
-      companyId: user.companyId,
-      actorUserId: user.id,
-      targetUserId: user.id,
-      action: "update",
-      entityType: "user_password",
-      entityId: user.id,
-      details: { reason: "self_change" },
-      ...auditMeta(req),
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash, mustChangePassword: false },
+      });
+      await revokeUserSessions(user.id, "password_change", tx);
+      await recordAuditLog({
+        tx,
+        companyId: user.companyId,
+        actorUserId: user.id,
+        targetUserId: user.id,
+        action: "update",
+        entityType: "user_password",
+        entityId: user.id,
+        details: { reason: "self_change" },
+        ...auditMeta(req),
+      });
     });
     clearRefreshCookie(res);
     res.json({ success: true });

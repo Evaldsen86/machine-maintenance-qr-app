@@ -41,18 +41,20 @@ const createSession = async ({ user, req, tx }) => {
 
 const revokeFamily = async (familyId, reason, tx) => {
   const client = tx || prisma;
-  await client.authSession.updateMany({
+  const result = await client.authSession.updateMany({
     where: { familyId, revokedAt: null },
     data: { revokedAt: new Date(), revokedReason: reason },
   });
+  return result.count;
 };
 
 const revokeSession = async (sessionId, reason, tx) => {
   const client = tx || prisma;
-  await client.authSession.updateMany({
+  const result = await client.authSession.updateMany({
     where: { id: sessionId, revokedAt: null },
     data: { revokedAt: new Date(), revokedReason: reason },
   });
+  return result.count;
 };
 
 const revokeUserSessions = async (userId, reason, tx) => {
@@ -90,7 +92,20 @@ const loadSessionUser = async (session) => {
     },
   });
   if (!user) {
-    await revokeSession(session.id, "user_inactive");
+    await prisma.$transaction(async (tx) => {
+      const revoked = await revokeSession(session.id, "user_inactive", tx);
+      if (!revoked) return;
+      const { recordAuditLog } = require("./auditLogService");
+      await recordAuditLog({
+        tx,
+        companyId: session.companyId,
+        actorUserId: session.userId,
+        action: "status_change",
+        entityType: "session",
+        entityId: session.id,
+        details: { reason: "user_inactive" },
+      });
+    });
     throw new ApiError(401, "Invalid or expired token");
   }
   return user;
@@ -105,7 +120,20 @@ const withinReuseGrace = (usedAt) =>
 const resumeWithinGrace = async (stored) => {
   if (!stored?.usedAt) throw new ApiError(401, "Invalid or expired token");
   if (!withinReuseGrace(stored.usedAt)) {
-    await revokeFamily(stored.session.familyId, "refresh_reuse");
+    await prisma.$transaction(async (tx) => {
+      const revoked = await revokeFamily(stored.session.familyId, "refresh_reuse", tx);
+      if (!revoked) return;
+      const { recordAuditLog } = require("./auditLogService");
+      await recordAuditLog({
+        tx,
+        companyId: stored.session.companyId,
+        actorUserId: stored.session.userId,
+        action: "status_change",
+        entityType: "session",
+        entityId: stored.session.id,
+        details: { reason: "refresh_reuse" },
+      });
+    });
     throw new ApiError(401, "Invalid or expired token");
   }
   const user = await loadSessionUser(stored.session);
@@ -154,6 +182,17 @@ const rotateRefreshToken = async ({ refreshToken, req }) => {
     await tx.authSession.update({
       where: { id: session.id },
       data: { lastUsedAt: new Date(), ...clientMeta(req) },
+    });
+    const { recordAuditLog } = require("./auditLogService");
+    await recordAuditLog({
+      tx,
+      companyId: session.companyId,
+      actorUserId: session.userId,
+      action: "update",
+      entityType: "session",
+      entityId: session.id,
+      details: { reason: "refresh" },
+      ...clientMeta(req),
     });
     return true;
   });

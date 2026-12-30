@@ -143,40 +143,43 @@ const upsertSetting = async (auth, notificationType, body, req) => {
   const reminderConfig =
     body.reminderConfig === undefined ? undefined : body.reminderConfig;
 
-  const row = await prisma.companyNotificationSetting.upsert({
-    where: {
-      companyId_notificationType: {
+  const row = await prisma.$transaction(async (tx) => {
+    const saved = await tx.companyNotificationSetting.upsert({
+      where: {
+        companyId_notificationType: {
+          companyId: auth.companyId,
+          notificationType,
+        },
+      },
+      create: {
         companyId: auth.companyId,
         notificationType,
+        enabled,
+        recipientConfig,
+        reminderConfig: reminderConfig ?? undefined,
       },
-    },
-    create: {
+      update: {
+        enabled,
+        recipientConfig,
+        ...(reminderConfig !== undefined ? { reminderConfig } : {}),
+      },
+    });
+    await recordAuditLog({
+      tx,
       companyId: auth.companyId,
-      notificationType,
-      enabled,
-      recipientConfig,
-      reminderConfig: reminderConfig ?? undefined,
-    },
-    update: {
-      enabled,
-      recipientConfig,
-      ...(reminderConfig !== undefined ? { reminderConfig } : {}),
-    },
-  });
-
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "update",
-    entityType: "company_notification_setting",
-    entityId: row.id,
-    details: {
-      notificationType,
-      enabled,
-      recipientConfig,
-    },
-    ipAddress: req?.ip,
-    userAgent: req?.get?.("user-agent"),
+      actorUserId: auth.userId,
+      action: "update",
+      entityType: "company_notification_setting",
+      entityId: saved.id,
+      details: {
+        notificationType,
+        enabled,
+        recipientConfig,
+      },
+      ipAddress: req?.ip,
+      userAgent: req?.get?.("user-agent"),
+    });
+    return saved;
   });
 
   return {

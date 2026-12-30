@@ -7,6 +7,7 @@ const { requireTenant, withTenantScope } = require("../../middleware/tenant");
 const { requireAdmin } = require("../../middleware/authorize");
 const { createRoleBodySchema } = require("../../validators/roleSchemas");
 const { ApiError } = require("../../utils/apiError");
+const { recordAuditLog } = require("../../services/auditLogService");
 
 const router = express.Router();
 
@@ -34,8 +35,22 @@ router.post(
     });
     if (existing) throw new ApiError(409, "Role code already exists");
 
-    const role = await prisma.role.create({
-      data: { ...req.body, companyId: req.tenant.companyId },
+    const role = await prisma.$transaction(async (tx) => {
+      const created = await tx.role.create({
+        data: { ...req.body, companyId: req.tenant.companyId },
+      });
+      await recordAuditLog({
+        tx,
+        companyId: req.tenant.companyId,
+        actorUserId: req.auth.userId,
+        action: "create",
+        entityType: "role",
+        entityId: created.id,
+        details: { code: created.code },
+        ipAddress: req.ip,
+        userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"].slice(0, 300) : null,
+      });
+      return created;
     });
     res.status(201).json({ success: true, data: role });
   })

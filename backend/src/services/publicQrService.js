@@ -148,7 +148,7 @@ const rotateQrCode = async (auth, id, req) => {
 };
 
 // Resolves a scanned token to the internal machine for staff of the same company.
-const resolveInternal = async (auth, qrToken) => {
+const resolveInternal = async (auth, qrToken, req) => {
   const qr = await prisma.qRCode.findFirst({
     where: {
       companyId: auth.companyId,
@@ -161,7 +161,11 @@ const resolveInternal = async (auth, qrToken) => {
   });
   if (!qr) throw new ApiError(404, "QR code not found");
   if (qr.expiresAt && qr.expiresAt <= new Date()) throw new ApiError(410, "QR code expired");
-  const updated = await prisma.qRCode.update({ where: { id: qr.id }, data: { lastScannedAt: new Date() } });
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.qRCode.update({ where: { id: qr.id }, data: { lastScannedAt: new Date() } });
+    await audit(tx, auth, req, "update", "qr_code", qr.id, qr.machineId, { scanned: true });
+    return row;
+  });
   const { publicUrl: _omitted, ...rest } = serializeQr(updated);
   return { ...rest, machine: qr.machine };
 };
@@ -317,7 +321,26 @@ const getPublicMachine = async (token) => {
   const images = qr.fields.includes("images") ? await listImages(qr.companyId, qr.machineId) : [];
   // Only a coarse timestamp is kept; anonymous visitors' IP addresses are not stored.
   if (!qr.lastScannedAt || Date.now() - qr.lastScannedAt.getTime() > 60_000) {
-    await prisma.qRCode.update({ where: { id: qr.id }, data: { lastScannedAt: new Date() } });
+    const scannedBefore = new Date(Date.now() - 60_000);
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.qRCode.updateMany({
+        where: {
+          id: qr.id,
+          OR: [{ lastScannedAt: null }, { lastScannedAt: { lte: scannedBefore } }],
+        },
+        data: { lastScannedAt: new Date() },
+      });
+      if (!updated.count) return;
+      await recordAuditLog({
+        tx,
+        companyId: qr.companyId,
+        action: "update",
+        entityType: "qr_code",
+        entityId: qr.id,
+        machineId: qr.machineId,
+        details: { scanned: true, public: true },
+      });
+    });
   }
   return fields.buildPublicMachine({ machine: qr.machine, profile: qr.machine.publicProfile, images, fields: qr.fields });
 };

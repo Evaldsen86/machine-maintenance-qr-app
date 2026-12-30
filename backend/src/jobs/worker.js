@@ -32,15 +32,7 @@ const handlers = {
     }
     return total;
   },
-  "jobs.prune": async (job, { now }) => {
-    const { companyId } = job;
-    const cutoff = new Date(now.getTime() - num("JOB_RETENTION_DAYS", 30) * DAY);
-    const jobs = await prisma.job.deleteMany({ where: { companyId, status: { in: ["succeeded", "canceled"] }, finishedAt: { lt: cutoff } } });
-    const executions = await prisma.automationExecution.deleteMany({
-      where: { companyId, createdAt: { lt: cutoff }, status: { in: ["succeeded", "skipped"] }, deliveries: { none: {} } },
-    });
-    return { jobs: jobs.count, executions: executions.count };
-  },
+  "jobs.prune": async (job, { now }) => pruneCompanyJobs(job.companyId, now, job.id),
 };
 
 /** Queue at most one outbox job per company that has mail waiting. */
@@ -59,7 +51,20 @@ const enqueueOutboxJobs = async (now, companyIds) => {
         },
         select: { id: true },
       });
-      if (!recent) await queue.enqueueJob({ companyId, type: "email.process_outbox", runAt: now, idempotencyKey: `outbox:${crypto.randomUUID()}` }, tx);
+      if (!recent) {
+        const created = await queue.enqueueJob({ companyId, type: "email.process_outbox", runAt: now, idempotencyKey: `outbox:${crypto.randomUUID()}` }, tx);
+        if (created) {
+          const { recordAuditLog } = require("../services/auditLogService");
+          await recordAuditLog({
+            tx,
+            companyId,
+            action: "create",
+            entityType: "job",
+            entityId: created.id,
+            details: { type: "email.process_outbox", trigger: "outbox" },
+          });
+        }
+      }
     });
   }
 };
@@ -67,7 +72,19 @@ const enqueueOutboxJobs = async (now, companyIds) => {
 const enqueuePruneJobs = async (now, companyIds) => {
   const companies = await prisma.job.groupBy({ by: ["companyId"], where: companyIds ? { companyId: { in: companyIds } } : {} });
   for (const { companyId } of companies) {
-    await queue.enqueueJob({ companyId, type: "jobs.prune", runAt: now, priority: -10, idempotencyKey: `prune:${now.toISOString().slice(0, 10)}` });
+    await prisma.$transaction(async (tx) => {
+      const created = await queue.enqueueJob({ companyId, type: "jobs.prune", runAt: now, priority: -10, idempotencyKey: `prune:${now.toISOString().slice(0, 10)}` }, tx);
+      if (!created) return;
+      const { recordAuditLog } = require("../services/auditLogService");
+      await recordAuditLog({
+        tx,
+        companyId,
+        action: "create",
+        entityType: "job",
+        entityId: created.id,
+        details: { type: "jobs.prune", trigger: "schedule" },
+      });
+    });
   }
 };
 
@@ -220,4 +237,26 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createWorker, handlers };
+const pruneCompanyJobs = async (companyId, now = new Date(), pruneJobId = null) => {
+  const cutoff = new Date(now.getTime() - num("JOB_RETENTION_DAYS", 30) * DAY);
+  return prisma.$transaction(async (tx) => {
+    const jobs = await tx.job.deleteMany({ where: { companyId, status: { in: ["succeeded", "canceled"] }, finishedAt: { lt: cutoff } } });
+    const executions = await tx.automationExecution.deleteMany({
+      where: { companyId, createdAt: { lt: cutoff }, status: { in: ["succeeded", "skipped"] }, deliveries: { none: {} } },
+    });
+    if (jobs.count || executions.count) {
+      const { recordAuditLog } = require("../services/auditLogService");
+      await recordAuditLog({
+        tx,
+        companyId,
+        action: "delete",
+        entityType: "job",
+        entityId: pruneJobId,
+        details: { prunedJobs: jobs.count, prunedExecutions: executions.count },
+      });
+    }
+    return { jobs: jobs.count, executions: executions.count };
+  });
+};
+
+module.exports = { createWorker, handlers, pruneCompanyJobs, enqueueOutboxJobs, enqueuePruneJobs };

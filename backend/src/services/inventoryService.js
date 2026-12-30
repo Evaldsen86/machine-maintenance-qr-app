@@ -457,8 +457,8 @@ const changeQuantity = async (auth, id, body, req) => {
     const consumed = await consumePart(auth, id, { quantity: delta, sourceType: body.sourceType, sourceId: body.sourceId }, req);
     return consumed.part;
   }
-  const updated = await prisma.$transaction((tx) =>
-    applyQuantityChange(tx, {
+  const updated = await prisma.$transaction(async (tx) => {
+    const part = await applyQuantityChange(tx, {
       companyId: auth.companyId,
       partId: id,
       delta: Math.abs(delta),
@@ -466,8 +466,19 @@ const changeQuantity = async (auth, id, body, req) => {
       actorUserId: auth.userId,
       sourceType: body.sourceType || "return",
       sourceId: body.sourceId || id,
-    })
-  );
+    });
+    await recordAuditLog({
+      tx,
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: "update",
+      entityType: "inventory_part",
+      entityId: id,
+      details: { return: Math.abs(delta) },
+      ...auditCtx(req),
+    });
+    return part;
+  });
   return serializePart(updated, auth);
 };
 
@@ -633,6 +644,15 @@ const applyTimeEntryPartDelta = async (tx, auth, timeEntryId, beforeParts, after
       actorUserId: auth.userId,
       sourceType: "time_entry",
       sourceId: timeEntryId,
+    });
+    await recordAuditLog({
+      tx,
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: "update",
+      entityType: "inventory_part",
+      entityId: partId,
+      details: { timeEntryId, quantityDelta: -delta },
     });
   }
 };
