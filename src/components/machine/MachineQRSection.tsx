@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { toast } from '@/components/ui/use-toast';
-import { Download, Printer, Share2, Settings2, FileText, Image as ImageIcon, AlertCircle } from 'lucide-react';
+import { Download, Printer, Share2, Settings2, AlertCircle } from 'lucide-react';
 import QRCode from 'qrcode';
 import {
   Dialog,

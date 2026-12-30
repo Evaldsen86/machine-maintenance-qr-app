@@ -1,6 +1,5 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Wrench, FileText, Droplet, Clock } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { Machine, Document, ServiceRecord, LubricationRecord, Task, OilType } from '@/types';
@@ -35,8 +34,6 @@ interface MachineDetailTabsProps {
 
 const MachineDetailTabs: React.FC<MachineDetailTabsProps> = ({
   machine,
-  selectedEquipmentType,
-  setSelectedEquipmentType,
   serviceRecords,
   lubricationRecords,
   tasks,

@@ -26,7 +26,6 @@ import {
   LogOut, 
   User,
   UserCog,
-  FilePlus,
   FileText,
   GraduationCap,
   Package,
@@ -40,7 +39,6 @@ import {
 import { useAuth } from '@/hooks/useAuth';
 import { canRegisterTime as demoCanRegisterTime, canAccessInventory as demoCanAccessInventory, canAccessInvoices as demoCanAccessInvoices } from '@/utils/rolePermissions';
 import { isDemoMode } from '@/lib/appMode';
-import { useIsMobile } from '@/hooks/use-mobile';
 import QRScanner from './QRScanner';
 import NotificationBell from './NotificationBell';
 import { isApiConfigured } from '@/lib/apiClient';
@@ -53,7 +51,6 @@ const Navbar: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [showQRScanner, setShowQRScanner] = useState(false);
-  const isMobile = useIsMobile();
   const canOpenSettings = isAuthenticated && (user?.role === 'admin' || Boolean(user?.capabilities?.managePublicQr) || Boolean(user?.capabilities?.manageRates));
   const serverMode = isApiConfigured();
   const canOpenAutomation = serverMode && isAuthenticated && Boolean(user?.capabilities?.readAutomation);
@@ -126,7 +123,7 @@ const Navbar: React.FC = () => {
                   <span className="sr-only">Åbn menu</span>
                 </Button>
               </SheetTrigger>
-              <SheetContent side="left" className="flex flex-col">
+              <SheetContent side="left" className="flex h-full flex-col overflow-y-auto">
                 <SheetHeader>
                   <SheetTitle>Maskine QR System</SheetTitle>
                 </SheetHeader>

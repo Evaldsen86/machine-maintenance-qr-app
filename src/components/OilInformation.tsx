@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { OilType } from '@/types';
-import { Droplet, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import OilAddForm from './OilAddForm';
 
 interface OilInformationProps {

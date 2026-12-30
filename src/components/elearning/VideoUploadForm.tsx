@@ -309,7 +309,7 @@ const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
                 <Checkbox
                   id="useUrl"
                   checked={useUrl}
-                  onCheckedChange={(checked) => setUseUrl(checked)}
+                  onCheckedChange={(checked) => setUseUrl(checked === true)}
                 />
                 <Label htmlFor="useUrl" className="cursor-pointer">Brug URL</Label>
               </div>

@@ -25,7 +25,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useAuth } from '@/hooks/useAuth';
 import { Course, Video, Machine, TruckBrand, TruckType, EquipmentAttachment } from '@/types';
 import { toast } from "@/components/ui/use-toast";
-import { Plus, X, GripVertical } from 'lucide-react';
+import { Plus, GripVertical } from 'lucide-react';
 
 const formSchema = z.object({
   title: z.string().min(1, "Titel er påkrævet"),

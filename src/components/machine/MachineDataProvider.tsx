@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { machineService } from '../../lib/supabase';
+import { machineService, type Machine as LegacyMachine } from '../../lib/supabase';
 import { toast } from 'react-hot-toast';
 import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '../../constants';
 
@@ -19,6 +19,17 @@ export interface Machine {
   created_at: string;
   updated_at: string;
 }
+
+const asLocalMachine = (machine: LegacyMachine): Machine => ({
+  id: String(machine.id),
+  name: machine.name,
+  model: machine.model,
+  serial_number: machine.serial_number,
+  specifications: [],
+  oil_info: {},
+  created_at: machine.created_at,
+  updated_at: machine.updated_at,
+});
 
 export interface Task {
   id: string;
@@ -92,7 +103,7 @@ export const MachineDataProvider: React.FC<MachineDataProviderProps> = ({ childr
       setLoading(true);
       setError(null);
       const data = await machineService.getAllMachines();
-      setMachines(data);
+      setMachines((data || []).map(asLocalMachine));
     } catch (err) {
       console.error('Error fetching machines:', err);
       setError(ERROR_MESSAGES.SERVER_ERROR);
@@ -107,12 +118,12 @@ export const MachineDataProvider: React.FC<MachineDataProviderProps> = ({ childr
     try {
       setLoading(true);
       setError(null);
-      const machine = await machineService.getMachineById(id);
-      setSelectedMachine(machine);
+      const machine = await machineService.getMachineById(Number(id));
+      setSelectedMachine(machine ? asLocalMachine(machine) : null);
       
       // Fetch related data
-      const tasksData = await machineService.getTasks(id);
-      const maintenanceData = await machineService.getMaintenance(id);
+      const tasksData = await machineService.getTasks(Number(id));
+      const maintenanceData = await machineService.getMaintenance(Number(id));
       
       setTasks(tasksData);
       setMaintenance(maintenanceData);
@@ -130,7 +141,12 @@ export const MachineDataProvider: React.FC<MachineDataProviderProps> = ({ childr
     try {
       setLoading(true);
       setError(null);
-      const newMachine = await machineService.createMachine(machineData);
+      const created = await machineService.createMachine({
+        name: machineData.name || '',
+        model: machineData.model || '',
+        serial_number: machineData.serial_number || '',
+      });
+      const newMachine = asLocalMachine(created);
       setMachines(prev => [...prev, newMachine]);
       toast.success(SUCCESS_MESSAGES.MACHINE_CREATED);
       return newMachine;
@@ -149,7 +165,12 @@ export const MachineDataProvider: React.FC<MachineDataProviderProps> = ({ childr
     try {
       setLoading(true);
       setError(null);
-      const updatedMachine = await machineService.updateMachine(id, machineData);
+      const updated = await machineService.updateMachine(Number(id), {
+        name: machineData.name,
+        model: machineData.model,
+        serial_number: machineData.serial_number,
+      });
+      const updatedMachine = asLocalMachine(updated);
       
       // Update machines list
       setMachines(prev => 
@@ -178,7 +199,7 @@ export const MachineDataProvider: React.FC<MachineDataProviderProps> = ({ childr
     try {
       setLoading(true);
       setError(null);
-      await machineService.deleteMachine(id);
+      await machineService.deleteMachine(Number(id));
       
       // Remove from machines list
       setMachines(prev => prev.filter(machine => machine.id !== id));
@@ -207,7 +228,7 @@ export const MachineDataProvider: React.FC<MachineDataProviderProps> = ({ childr
     try {
       setLoading(true);
       setError(null);
-      const newTask = await machineService.addTask(machineId, taskData);
+      const newTask = await machineService.addTask(Number(machineId), taskData);
       
       // Update tasks list
       setTasks(prev => [...prev, newTask]);
@@ -291,7 +312,7 @@ export const MachineDataProvider: React.FC<MachineDataProviderProps> = ({ childr
     try {
       setLoading(true);
       setError(null);
-      const newMaintenance = await machineService.addMaintenance(machineId, maintenanceData);
+      const newMaintenance = await machineService.addMaintenance(Number(machineId), maintenanceData);
       
       // Update maintenance list
       setMaintenance(prev => [...prev, newMaintenance]);
@@ -375,7 +396,8 @@ export const MachineDataProvider: React.FC<MachineDataProviderProps> = ({ childr
     try {
       setLoading(true);
       setError(null);
-      const updatedMachine = await machineService.updateOilInfo(machineId, oilInfo);
+      const updated = await machineService.updateOilInfo(Number(machineId), oilInfo);
+      const updatedMachine = asLocalMachine(updated);
       
       // Update machines list
       setMachines(prev => 

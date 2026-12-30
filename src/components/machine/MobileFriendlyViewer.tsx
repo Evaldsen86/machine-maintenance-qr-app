@@ -16,7 +16,7 @@ interface MobileFriendlyViewerProps {
 const MobileFriendlyViewer: React.FC<MobileFriendlyViewerProps> = ({ machine }) => {
   const [activeModel, setActiveModel] = useState<Model3D | null>(null);
   const [viewMode, setViewMode] = useState<'image' | '3d'>('image');
-  const [isLoading, setIsLoading] = useState(false);
+  const [, setIsLoading] = useState(false);
   
   // Get machine images from both direct machine.images and from machine.equipment
   const machineImages = React.useMemo(() => {
@@ -67,8 +67,6 @@ const MobileFriendlyViewer: React.FC<MobileFriendlyViewerProps> = ({ machine }) 
       return [];
     }
   }, [machine]);
-  
-  const hasImages = machineImages.length > 0;
   
   // Find all 3D models across machine and its equipment
   const allModels = React.useMemo(() => {
@@ -147,10 +145,15 @@ const MobileFriendlyViewer: React.FC<MobileFriendlyViewerProps> = ({ machine }) 
               images={machineImages}
               alt={machine.name}
             />
-          ) : (
+          ) : activeModel ? (
             <MobileModelViewer
               model={activeModel}
-              thumbnailImage={machineImages.length > 0 ? machineImages[0] : null}
+              thumbnailImage={machineImages.length > 0 ? machineImages[0] : undefined}
+              alt={machine.name}
+            />
+          ) : (
+            <MobileImageViewer
+              images={machineImages}
               alt={machine.name}
             />
           )}

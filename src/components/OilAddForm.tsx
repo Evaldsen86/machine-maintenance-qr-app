@@ -5,7 +5,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { toast } from "@/components/ui/use-toast";
 import { OilType, EquipmentType } from '@/types';
-import { PlusCircle, Trash2 } from 'lucide-react';
 
 import {
   Form,
@@ -17,13 +16,6 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from '@/components/ui/textarea';
 

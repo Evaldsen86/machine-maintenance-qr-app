@@ -9,7 +9,7 @@ import {
   CardTitle 
 } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Plus, QrCode, Search, Truck, Users, MapPin, Trash, QrCodeIcon, Clock, CalendarDays, FileText, LayoutDashboard } from 'lucide-react';
+import { Plus, QrCode, Search, Truck, MapPin, Trash, QrCodeIcon, Clock, CalendarDays, FileText, LayoutDashboard } from 'lucide-react';
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import {
   AlertDialog,
@@ -205,7 +205,7 @@ const Dashboard = () => {
               </p>
             </div>
             
-            <div className="flex items-center space-x-2">
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
               <Button 
                 variant="outline" 
                 onClick={() => setShowQrScanner(true)}
@@ -305,8 +305,8 @@ const Dashboard = () => {
             
             <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
-                <TabsList className="inline-flex w-max min-w-0">
+                <div className="w-full min-w-0">
+                <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
                   <TabsTrigger value="grid" onClick={() => setViewMode('grid')}>
                     <Truck className="h-4 w-4 mr-2" />
                     Grid

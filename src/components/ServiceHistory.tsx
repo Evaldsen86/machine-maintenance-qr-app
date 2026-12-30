@@ -50,14 +50,11 @@ const ServiceHistory: React.FC<ServiceHistoryProps> = ({
   machineName = 'Maskine',
   machine,
   onServiceSubmit,
-  onLubricationSubmit,
   onTaskSubmit,
-  onTaskComplete,
   onTaskUpdate
 }) => {
   const { canAddServiceRecord, canAddTask } = useAuth();
   const [activeTab, setActiveTab] = useState('service');
-  const [processingAction, setProcessingAction] = useState(false);
   
   // Sort history with newest first
   const sortedServiceRecords = [...serviceRecords].sort((a, b) => 
@@ -89,28 +86,6 @@ const ServiceHistory: React.FC<ServiceHistoryProps> = ({
     }
   };
   
-  const handleTaskCompleteWrapper = (taskId: string, completedBy: string) => {
-    if (processingAction || !onTaskComplete) return;
-    
-    try {
-      setProcessingAction(true);
-      
-      // Using setTimeout to prevent UI blocking
-      setTimeout(() => {
-        onTaskComplete(taskId, completedBy);
-        setProcessingAction(false);
-      }, 0);
-    } catch (error) {
-      console.error("Error completing task from ServiceHistory:", error);
-      setProcessingAction(false);
-      toast({
-        variant: "destructive",
-        title: "Fejl ved markering af opgave",
-        description: "Der opstod en fejl. Prøv venligst igen.",
-      });
-    }
-  };
-
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">

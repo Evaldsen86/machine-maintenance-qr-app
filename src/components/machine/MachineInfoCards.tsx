@@ -67,7 +67,7 @@ const MachineInfoCards: React.FC<MachineInfoCardsProps> = ({ machine }) => {
           description: "Linket er kopieret til udklipsholder.",
         });
       })
-      .catch(err => {
+      .catch(() => {
         toast({
           variant: "destructive",
           title: "Fejl ved kopiering",

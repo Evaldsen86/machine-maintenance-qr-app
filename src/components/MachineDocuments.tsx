@@ -12,7 +12,7 @@ import {
   DialogContent,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Document, UserRole } from '@/types';
+import { Document } from '@/types';
 import { 
   Download, 
   FileText, 
@@ -240,11 +240,6 @@ const MachineDocuments: React.FC<MachineDocumentsProps> = ({
     });
   };
 
-  const handleUpdateDocumentPermissions = (updatedDocument: Document) => {
-    if (onDocumentUpdate) {
-      onDocumentUpdate(updatedDocument);
-    }
-  };
 
   const openPermissionsDialog = (doc: Document) => {
     setSelectedDocument(doc);

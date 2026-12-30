@@ -12,7 +12,7 @@ import { generateInvoicePdf } from '@/utils/invoicePdf';
 import { generateOfferPdf } from '@/utils/offerPdf';
 import { printOffer } from '@/utils/printOfferUtils';
 import { migrateOffers } from '@/utils/offerUtils';
-import { Offer, Invoice } from '@/types';
+import { Offer } from '@/types';
 import { FileText, Download, Search, Archive as ArchiveIcon, Truck, Printer, Link2 } from 'lucide-react';
 
 const OFFERS_STORAGE_KEY = 'offers';

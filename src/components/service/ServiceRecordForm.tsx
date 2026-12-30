@@ -11,7 +11,6 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -23,8 +22,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/use-toast";
 import { Wrench } from "lucide-react";
-import { EquipmentType, ServiceRecord } from '@/types';
-import { useAuth } from '@/hooks/useAuth';
+import { EquipmentType } from '@/types';
 
 // Form schema for service record
 const serviceFormSchema = z.object({
@@ -41,10 +39,8 @@ interface ServiceRecordFormProps {
 }
 
 const ServiceRecordForm: React.FC<ServiceRecordFormProps> = ({
-  machineId,
   onSubmit,
 }) => {
-  const { user } = useAuth();
   
   // Initialize form
   const form = useForm<ServiceFormValues>({

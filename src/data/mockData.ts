@@ -1,5 +1,5 @@
 // Fix for the TaskStatus in mockData.ts
-import { Equipment, LubricationRecord, Machine, ServiceRecord, Task, User, Document, OilType, UserRole, Location } from '@/types';
+import { Equipment, LubricationRecord, Machine, ServiceRecord, Task, User, Document, OilType } from '@/types';
 
 export const mockUsers: User[] = [
   {
@@ -580,7 +580,7 @@ export const getServiceHistoryByMachineAndType = (
   type: string
 ): ServiceRecord[] => {
   const machine = getMachineById(machineId);
-  return machine?.serviceHistory.filter(record => record.equipmentType === type) || [];
+  return machine?.serviceHistory?.filter(record => record.equipmentType === type) || [];
 };
 
 export const getLubricationHistoryByMachineAndType = (
@@ -588,7 +588,7 @@ export const getLubricationHistoryByMachineAndType = (
   type: string
 ): LubricationRecord[] => {
   const machine = getMachineById(machineId);
-  return machine?.lubricationHistory.filter(record => record.equipmentType === type) || [];
+  return machine?.lubricationHistory?.filter(record => record.equipmentType === type) || [];
 };
 
 export const getTasksByMachineAndType = (
@@ -602,7 +602,7 @@ export const getTasksByMachineAndType = (
   if (!type) return machine.tasks || [];
   
   // Otherwise filter by equipment type
-  return machine.tasks.filter(task => task.equipmentType === type) || [];
+  return machine.tasks?.filter(task => task.equipmentType === type) || [];
 };
 
 export const getDocumentsByMachineId = (

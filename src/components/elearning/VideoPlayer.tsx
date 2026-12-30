@@ -2,8 +2,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import { Video } from '@/types';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { X, Play, Pause, Volume2, VolumeX, Maximize } from 'lucide-react';
-import { Progress } from "@/components/ui/progress";
+import { X, Play, Pause, Volume2, VolumeX } from 'lucide-react';
 
 interface VideoPlayerProps {
   video: Video;

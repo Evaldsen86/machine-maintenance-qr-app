@@ -60,7 +60,7 @@ export const supabase = createClient(
 });
 
 // Add error handling for Supabase client
-supabase.auth.onAuthStateChange((event, session) => {
+supabase.auth.onAuthStateChange((event) => {
   if (event === 'SIGNED_OUT') {
     console.log('User signed out');
   } else if (event === 'SIGNED_IN') {

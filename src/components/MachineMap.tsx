@@ -1,12 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Machine } from '@/types';
-import { MapPin, Map, Filter } from 'lucide-react';
+import { Map } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from '@/components/ui/button';
-import { useIsMobile } from '@/hooks/use-mobile';
 import {
   Select,
   SelectContent,
@@ -33,10 +31,9 @@ interface MachineMapProps {
   onSelectMachine?: (machine: Machine) => void;
 }
 
-const MachineMap: React.FC<MachineMapProps> = ({ machines, selectedMachine, onSelectMachine }) => {
+const MachineMap: React.FC<MachineMapProps> = ({ machines, onSelectMachine }) => {
   console.log('MachineMap rendrer!');
   const [selectedLocation, setSelectedLocation] = useState<string>('all');
-  const isMobile = useIsMobile();
 
   // Calculate machine count by location
   const machinesByLocation = useMemo(() => {
@@ -76,24 +73,14 @@ const MachineMap: React.FC<MachineMapProps> = ({ machines, selectedMachine, onSe
     });
   }, [machines, selectedLocation]);
 
-  // Get status color based on machine status
-  const getStatusColor = (status: string): string => {
-    switch (status) {
-      case 'active': return 'bg-green-500';
-      case 'maintenance': return 'bg-yellow-500';
-      case 'inactive': return 'bg-red-500';
-      default: return 'bg-slate-400';
-    }
-  };
-
   console.log('filteredMachines:', filteredMachines);
-  filteredMachines.forEach((machine, idx) => {
+  filteredMachines.forEach((machine) => {
     let coordinates = machine.coordinates;
     if (!coordinates && machine.location) {
       const locName = typeof machine.location === 'string' ? machine.location : machine.location.name;
-      coordinates = getLocationCoordinates(locName);
+      coordinates = getLocationCoordinates(locName) ?? undefined;
     }
-    console.log(`Maskine #${idx}:`, machine.name, 'Koordinater:', coordinates);
+    console.log('Maskine:', machine.name, 'Koordinater:', coordinates);
   });
 
   // Helper til at lave en unik nøgle for koordinater
@@ -168,7 +155,7 @@ const MachineMap: React.FC<MachineMapProps> = ({ machines, selectedMachine, onSe
               let coordinates = machine.coordinates;
               if (!coordinates && machine.location) {
                 const locName = typeof machine.location === 'string' ? machine.location : machine.location.name;
-                coordinates = getLocationCoordinates(locName);
+                coordinates = getLocationCoordinates(locName) ?? undefined;
               }
               if (!coordinates) return;
               const key = coordKey(coordinates.lat, coordinates.lng);
@@ -177,7 +164,7 @@ const MachineMap: React.FC<MachineMapProps> = ({ machines, selectedMachine, onSe
               }
               coordGroups[key].machines.push(machine);
             });
-            return Object.values(coordGroups).map((group, idx) => (
+            return Object.values(coordGroups).map((group) => (
               <Marker
                 key={group.lat + ',' + group.lng}
                 position={[group.lat, group.lng]}

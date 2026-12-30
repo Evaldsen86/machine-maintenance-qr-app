@@ -4,8 +4,6 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Users,
-  Truck,
-  Clock,
   Wrench,
   AlertTriangle,
   ArrowUp,
@@ -13,12 +11,9 @@ import {
   Circle,
   Package,
 } from 'lucide-react';
-import { translateType } from '@/utils/equipmentTranslations';
 import { getStatusDetails } from '@/utils/equipmentTranslations';
 import { sortTasksByPriority, TaskWithMachine } from '@/utils/taskSuggestionUtils';
 import { isTaskAssignedTo, taskHasAssignees } from '@/utils/taskAssignees';
-import { format } from 'date-fns';
-import { da } from 'date-fns/locale';
 
 interface ManagerOverviewProps {
   machines: Machine[];

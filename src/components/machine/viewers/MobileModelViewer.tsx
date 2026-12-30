@@ -1,13 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Model3D } from '@/types';
 import { useToast } from "@/components/ui/use-toast";
-import { 
-  isGLBSupported, 
-  isARSupported, 
-  get3DSupportMessage,
-  loadModelViewerScript,
-  debug3DModel
-} from '@/utils/model3DUtils';
+import { loadModelViewerScript, debug3DModel } from '@/utils/model3DUtils';
 
 declare global {
   namespace JSX {
@@ -36,7 +30,7 @@ interface MobileModelViewerProps {
   alt: string;
 }
 
-const MobileModelViewer: React.FC<MobileModelViewerProps> = ({ model, thumbnailImage, alt }) => {
+const MobileModelViewer: React.FC<MobileModelViewerProps> = ({ model, alt }) => {
   const [modelViewerLoaded, setModelViewerLoaded] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [retryCount, setRetryCount] = useState(0);

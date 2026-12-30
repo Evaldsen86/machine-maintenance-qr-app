@@ -7,7 +7,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from '@/components/ui/use-toast';
 import { useAuth } from '@/hooks/useAuth';
 import { EquipmentType } from '@/types';
-import { formatDate } from '@/utils/dateUtils';
 
 interface LubricationFormProps {
   machineId: string;
@@ -19,7 +18,7 @@ interface LubricationFormProps {
   }) => void;
 }
 
-const LubricationForm: React.FC<LubricationFormProps> = ({ machineId, onSubmit }) => {
+const LubricationForm: React.FC<LubricationFormProps> = ({ onSubmit }) => {
   const { user, hasPermission } = useAuth();
   const [equipmentType, setEquipmentType] = useState<EquipmentType>('crane');
   const [notes, setNotes] = useState('');

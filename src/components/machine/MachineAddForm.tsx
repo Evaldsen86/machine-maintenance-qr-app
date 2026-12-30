@@ -3,13 +3,10 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { toast } from "@/components/ui/use-toast";
-import { Machine, Equipment, EquipmentType, Model3D, type Location as MachineLocation, MachineStatus, Task, MaintenanceSchedule } from '@/types';
-import { PlusCircle, Trash2, Upload, Image, Boxes } from 'lucide-react';
-import LocationEditSection from './LocationEditSection';
+import { Machine, Equipment, EquipmentType, Model3D, type Location as MachineLocation, Task, MaintenanceSchedule } from '@/types';
+import { PlusCircle, Trash2, Image, Boxes } from 'lucide-react';
 import ImageUploadBox from '@/components/ImageUploadBox';
 import { equipmentTranslations } from '@/utils/equipmentTranslations';
-import { addDays } from 'date-fns';
-import Select from 'react-select';
 import CreatableSelect from 'react-select/creatable';
 import {
   Select as UISelect,
@@ -29,12 +26,6 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import {
-  DialogHeader,
-  DialogFooter,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
 import {
   Accordion,
   AccordionContent,
@@ -76,13 +67,11 @@ const MachineAddForm: React.FC<MachineAddFormProps> = ({
   const [showAddEquipment, setShowAddEquipment] = useState(false);
   const [newEquipmentType, setNewEquipmentType] = useState<EquipmentType>("truck");
   const [newEquipmentModel, setNewEquipmentModel] = useState("");
-  const [location, setLocation] = useState<string | MachineLocation | undefined>("Hovedkvarter");
-  const [coordinates, setCoordinates] = useState<{lat: number; lng: number} | undefined>({
+  const [location] = useState<string | MachineLocation | undefined>("Hovedkvarter");
+  const [coordinates] = useState<{lat: number; lng: number} | undefined>({
     lat: 55.676098,
     lng: 12.568337
   });
-  const [newSpec, setNewSpec] = useState<{ value: string, label: string } | null>(null);
-  const [newSpecInput, setNewSpecInput] = useState("");
   const [autoFocusSpecKey, setAutoFocusSpecKey] = useState<string | null>(null);
 
   const form = useForm<FormValues>({
@@ -223,15 +212,6 @@ const MachineAddForm: React.FC<MachineAddFormProps> = ({
     setEquipment(updatedEquipment);
   };
 
-  const clearSpecifications = (equipmentIndex: number) => {
-    const updatedEquipment = [...equipment];
-    updatedEquipment[equipmentIndex] = {
-      ...updatedEquipment[equipmentIndex],
-      specifications: {}
-    };
-    setEquipment(updatedEquipment);
-  };
-
   const addEquipment = () => {
     if (!newEquipmentModel) {
       toast({
@@ -317,30 +297,9 @@ const MachineAddForm: React.FC<MachineAddFormProps> = ({
 
   const equipmentTypes = Object.entries(equipmentTranslations);
 
-  const handleLocationChange = (newLocation: string | MachineLocation | undefined, newCoordinates: {lat: number; lng: number} | undefined) => {
-    setLocation(newLocation);
-    setCoordinates(newCoordinates);
-  };
-
-  const handleNewSpecification = (equipmentIndex: number, value: string) => {
-    if (value.trim() === '') return;
-    
-    const updatedEquipment = [...equipment];
-    const specifications = { ...updatedEquipment[equipmentIndex].specifications };
-    specifications[value] = '';
-    
-    updatedEquipment[equipmentIndex] = {
-      ...updatedEquipment[equipmentIndex],
-      specifications
-    };
-    
-    setEquipment(updatedEquipment);
-    setNewSpecInput('');
-  };
-
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <main className="flex-1 page-container py-8">
+    <div className="flex w-full min-w-0 flex-col bg-background">
+      <main className="flex-1 min-w-0">
         <div>
           <div className="mb-6">
             <h2 className="text-2xl font-semibold mb-2">Tilføj Ny Maskine</h2>
@@ -687,7 +646,7 @@ const MachineAddForm: React.FC<MachineAddFormProps> = ({
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 mt-6">
+              <div className="mt-6 flex flex-wrap justify-end gap-2">
                 <Button type="button" variant="outline" onClick={onCancel}>
                   Annuller
                 </Button>

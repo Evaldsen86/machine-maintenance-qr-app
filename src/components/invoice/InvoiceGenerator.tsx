@@ -3,12 +3,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/components/ui/use-toast";
-import { useAuth } from '@/hooks/useAuth';
-import { TimeEntry, Part, Invoice, InvoiceItem } from '@/types';
+import { TimeEntry, Invoice, InvoiceItem } from '@/types';
 import { formatDate, addDays, toDateInputValue } from '@/utils/dateUtils';
-import { Download, FileText } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import { formatCurrency } from '@/utils/currencyUtils';
 import InvoicePreview from './InvoicePreview';
 
@@ -27,7 +25,6 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   initialHourlyRate = 750,
   onInvoiceGenerated
 }) => {
-  const { user } = useAuth();
   const [selectedEntries, setSelectedEntries] = useState<string[]>([]);
   const [hourlyRate, setHourlyRate] = useState<number>(initialHourlyRate);
   useEffect(() => setHourlyRate(initialHourlyRate), [initialHourlyRate]);
@@ -98,7 +95,8 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       subtotal,
       vat,
       total,
-      notes
+      notes,
+      createdAt: new Date().toISOString(),
     };
 
     try {
@@ -118,14 +116,6 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     }
   };
 
-  const handleDownloadInvoice = (invoice: Invoice) => {
-    // Here you would typically generate a PDF using a library like jsPDF
-    // For now, we'll just show a toast
-    toast({
-      title: "Faktura downloadet",
-      description: "Fakturaen er blevet downloadet som PDF.",
-    });
-  };
 
   const selectedTimeEntries = timeEntries.filter(entry => selectedEntries.includes(entry.id));
   const previewItems = buildInvoiceItems(selectedTimeEntries);

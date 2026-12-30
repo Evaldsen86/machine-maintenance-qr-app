@@ -54,8 +54,8 @@ const EmployeeTimeDashboard: React.FC<EmployeeTimeDashboardProps> = ({ entries }
   const employees = useMemo(() => {
     try {
       const stored = localStorage.getItem('users');
-      const users = stored ? JSON.parse(stored) : mockUsers;
-      return users.filter((u: { role: string }) =>
+      const users = (stored ? JSON.parse(stored) : mockUsers) as Array<{ id: string; name: string; role: string }>;
+      return users.filter((u) =>
         WORKER_ROLES.includes(u.role) || u.role === 'admin'
       );
     } catch {
