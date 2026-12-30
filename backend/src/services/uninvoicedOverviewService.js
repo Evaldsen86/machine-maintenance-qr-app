@@ -98,13 +98,13 @@ const recordDelay = async (auth, sourceId, body, req) => {
   if (!DELAY_REASONS.includes(reason)) throw new ApiError(400, "Ugyldig forsinkelsesårsag");
   if (note.length > 2000) throw new ApiError(400, "Noten er for lang");
 
-  const open = await invoiceService.listOpenUninvoicedSources(auth.companyId, auth, req);
-  const source = open.find((row) => row.id === sourceId);
-  if (!source) throw new ApiError(409, "Kilden er ikke åben og ufaktureret");
+  await invoiceService.listOpenUninvoicedSources(auth.companyId, auth, req);
 
-  const sourceKind = sourceKindOf(source);
   const recordedAt = new Date();
   return prisma.$transaction(async (tx) => {
+    const open = await invoiceService.lockOpenUninvoicedSource(tx, auth.companyId, sourceId);
+    if (!open) throw new ApiError(409, "Kilden er ikke åben og ufaktureret");
+    const sourceKind = open.sourceKind;
     const row = await tx.uninvoicedDelay.create({
       data: {
         companyId: auth.companyId,
@@ -142,7 +142,7 @@ const recordDelay = async (auth, sourceId, body, req) => {
       actorName: row.actor?.fullName || null,
       recordedAt: row.recordedAt,
     };
-  });
+  }, { timeout: 20000 });
 };
 
 const invoiceManagers = async (companyId) => {
@@ -180,6 +180,8 @@ const runRemindersForCompany = async (companyId, now = new Date()) => {
       });
       try {
         const created = await prisma.$transaction(async (tx) => {
+          const stillOpen = await invoiceService.lockOpenUninvoicedSource(tx, companyId, source.id);
+          if (!stillOpen) return null;
           const [row] = await tx.uninvoicedReminder.createManyAndReturn({
             skipDuplicates: true,
             data: [
@@ -239,7 +241,7 @@ const runRemindersForCompany = async (companyId, now = new Date()) => {
             },
           });
           return row;
-        });
+        }, { timeout: 20000 });
         if (created) sent += 1;
         else skipped += 1;
       } catch (err) {

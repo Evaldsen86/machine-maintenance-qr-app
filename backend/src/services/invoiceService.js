@@ -796,6 +796,59 @@ const getInvoice = async (auth, id, req) => {
   return serializeInvoice(await loadInvoice(auth.companyId, id), auth);
 };
 
+const OPEN_ITEM_INCLUDE = {
+  customer: true,
+  timeEntry: { include: { invoiceTimeLines: { where: { deletedAt: null }, include: { invoice: true } } } },
+  timeEntryPart: true,
+  stockMovement: true,
+  allocations: { include: { invoiceLine: { include: { invoice: true } } } },
+};
+
+const billableItemIsOpen = async (client, companyId, item) => {
+  if (!item || item.voidedAt || item.writtenOffAt) return false;
+  if (remainingQuantity(item) <= 0) return false;
+  if (item.timeEntryId && !item.adjustmentId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) return false;
+  if (item.timeEntryId && !item.adjustmentId && Number(item.timeEntry?.billableMinutes || 0) <= 0) return false;
+  if (await sourceUnavailable(client, companyId, item)) return false;
+  return true;
+};
+
+const saleLineIsOpen = async (client, companyId, sale) => {
+  if (!sale?.stockMovementId) return false;
+  const movement = await movementForSale(client, companyId, sale);
+  if (!movement) return false;
+  if (qty(sale.quantity) !== qty(Math.abs(Number(movement.quantityDelta || 0)))) return false;
+  const existing = await client.billableItem.findFirst({
+    where: { companyId, stockMovementId: movement.id, voidedAt: null },
+    include: { allocations: { where: { releasedAt: null } } },
+  });
+  if (existing) return false;
+  return true;
+};
+
+const lockOpenUninvoicedSource = async (tx, companyId, sourceId) => {
+  await tx.$queryRaw`SELECT id FROM billable_items WHERE id = ${sourceId}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM inventory_sale_lines WHERE id = ${sourceId}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
+  const sale = await tx.inventorySaleLine.findFirst({
+    where: { id: sourceId, companyId },
+    include: { inventoryPart: true },
+  });
+  if (sale?.stockMovementId) {
+    await tx.$queryRaw`SELECT id FROM billable_items WHERE company_id = ${companyId}::uuid AND stock_movement_id = ${sale.stockMovementId}::uuid FOR UPDATE`;
+  }
+  const item = await tx.billableItem.findFirst({
+    where: { id: sourceId, companyId },
+    include: OPEN_ITEM_INCLUDE,
+  });
+  if (item) {
+    return (await billableItemIsOpen(tx, companyId, item)) ? { id: item.id, sourceKind: "billable_item" } : null;
+  }
+  if (sale && (await saleLineIsOpen(tx, companyId, sale))) {
+    return { id: sale.id, sourceKind: "sale_line" };
+  }
+  return null;
+};
+
 const listOpenUninvoicedSources = async (companyId, auth, req) => {
   await syncCompanyBillableItems(companyId, auth, req);
   const items = await prisma.billableItem.findMany({
@@ -880,6 +933,7 @@ const createDraft = async (auth, body, req) => {
     let customer = await ensureCustomer(tx, auth.companyId, body, auth, req);
     const billableItemIds = [...(body.billableItemIds || [])];
     for (const saleLineId of body.saleLineIds || []) {
+      await tx.$queryRaw`SELECT id FROM inventory_sale_lines WHERE id = ${saleLineId}::uuid AND company_id = ${auth.companyId}::uuid FOR UPDATE`;
       const sale = await tx.inventorySaleLine.findFirst({
         where: { id: saleLineId, companyId: auth.companyId },
         include: { inventoryPart: true },
@@ -1039,6 +1093,7 @@ const createDraftFromSale = async (auth, body, req) => {
   if (!movement) throw new ApiError(409, "Sale has no stock movement");
 
   const item = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM inventory_sale_lines WHERE id = ${sale.id}::uuid AND company_id = ${auth.companyId}::uuid FOR UPDATE`;
     const customer = await ensureCustomer(tx, auth.companyId, body, auth, req);
     if (!customer) throw new ApiError(400, "Customer is required");
     const attached = await attachSaleBillableItem(tx, {
@@ -1502,6 +1557,7 @@ module.exports = {
   getInvoice,
   listUninvoiced,
   listOpenUninvoicedSources,
+  lockOpenUninvoicedSource,
   createDraft,
   createDraftFromSale,
   patchDraft,
