@@ -675,6 +675,7 @@ model StockMovement {
   inventoryPart    InventoryPart @relation(fields: [inventoryPartId], references: [id], onDelete: Restrict)
   actor            User?         @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
   billableItems    BillableItem[]
+  saleLine         InventorySaleLine?
 
   @@index([companyId, inventoryPartId, occurredAt])
   @@index([companyId, occurredAt])
@@ -706,6 +707,7 @@ model InventorySaleLine {
   id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   companyId        String   @map("company_id") @db.Uuid
   inventoryPartId  String   @map("inventory_part_id") @db.Uuid
+  stockMovementId  String?  @unique @map("stock_movement_id") @db.Uuid
   occurredAt       DateTime @default(now()) @map("occurred_at")
   partName         String   @map("part_name")
   partNumber       String   @map("part_number")
@@ -720,6 +722,7 @@ model InventorySaleLine {
 
   company          Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
   inventoryPart    InventoryPart @relation(fields: [inventoryPartId], references: [id], onDelete: Restrict)
+  stockMovement    StockMovement? @relation(fields: [stockMovementId], references: [id], onDelete: Restrict)
   actor            User?         @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
 
   @@index([companyId, occurredAt])

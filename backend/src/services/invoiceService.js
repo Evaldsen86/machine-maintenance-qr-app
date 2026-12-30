@@ -34,6 +34,34 @@ const requireManage = (auth) => {
   if (!canManageInvoices(auth)) throw new ApiError(403, "Insufficient permission");
 };
 
+const LEGACY_OPEN_STATUSES = new Set(["draft", "pending_approval", "void"]);
+
+const legacyInvoiceCovered = (entry) =>
+  Boolean(
+    entry &&
+      (entry.invoiceTimeLines || []).some(
+        (line) =>
+          !line.deletedAt &&
+          line.invoice &&
+          !line.invoice.deletedAt &&
+          !LEGACY_OPEN_STATUSES.has(line.invoice.status)
+      )
+  );
+
+const timeSourceClosed = (entry) => Boolean(entry && (entry.billingStatus === "billed" || legacyInvoiceCovered(entry)));
+
+const movementForSale = async (client, companyId, sale) => {
+  if (!sale?.stockMovementId) return null;
+  return client.stockMovement.findFirst({
+    where: {
+      id: sale.stockMovementId,
+      companyId,
+      inventoryPartId: sale.inventoryPartId,
+      type: "consumption",
+    },
+  });
+};
+
 const moneyNumber = (value) => (value == null ? null : money(value));
 const dateOnly = (value) => {
   if (!value) return null;
@@ -306,7 +334,11 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
       approvalStatus: "approved",
       migrationHoldReason: null,
     },
-    include: { parts: { where: { deletedAt: null } }, workOrder: true },
+    include: {
+      parts: { where: { deletedAt: null } },
+      workOrder: true,
+      invoiceTimeLines: { where: { deletedAt: null }, include: { invoice: true } },
+    },
   });
 
   for (const entry of approved) {
@@ -314,7 +346,7 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
     if (!customerId) continue;
     if (!(await workOrderBillable(client, companyId, entry.workOrderId))) continue;
 
-    if (Number(entry.billableMinutes || 0) > 0 && entry.hourlyRateCustomer != null) {
+    if (!timeSourceClosed(entry) && Number(entry.billableMinutes || 0) > 0 && entry.hourlyRateCustomer != null) {
       await upsertBillableItem(client, {
         companyId,
         sourceType: "time",
@@ -379,19 +411,7 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
     include: { inventoryPart: true },
   });
   for (const sale of sales) {
-    const movement = await client.stockMovement.findFirst({
-      where: {
-        companyId,
-        inventoryPartId: sale.inventoryPartId,
-        type: "consumption",
-        sourceType: { in: ["direct", "offer"] },
-        occurredAt: {
-          gte: new Date(sale.occurredAt.getTime() - 5000),
-          lte: new Date(sale.occurredAt.getTime() + 5000),
-        },
-      },
-      orderBy: { occurredAt: "desc" },
-    });
+    const movement = await movementForSale(client, companyId, sale);
     if (!movement) continue;
     const existing = await client.billableItem.findFirst({
       where: { companyId, stockMovementId: movement.id, voidedAt: null },
@@ -489,7 +509,7 @@ const listUninvoiced = async (auth) => {
     where: { companyId: auth.companyId, voidedAt: null, writtenOffAt: null },
     include: {
       customer: true,
-      timeEntry: true,
+      timeEntry: { include: { invoiceTimeLines: { where: { deletedAt: null }, include: { invoice: true } } } },
       timeEntryPart: true,
       stockMovement: true,
       allocations: { include: { invoiceLine: { include: { invoice: true } } } },
@@ -499,6 +519,7 @@ const listUninvoiced = async (auth) => {
   const open = [];
   for (const item of items) {
     if (remainingQuantity(item) <= 0) continue;
+    if (item.timeEntryId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) continue;
     const invoices = await invoicesForItem(auth.companyId, item.id);
     open.push(serializeItem(item, auth, { invoices }));
   }
@@ -516,7 +537,7 @@ const createDraft = async (auth, body, req) => {
       include: {
         customer: true,
         allocations: { where: { releasedAt: null } },
-        timeEntry: true,
+        timeEntry: { include: { invoiceTimeLines: { where: { deletedAt: null }, include: { invoice: true } } } },
         timeEntryPart: true,
         stockMovement: true,
       },
@@ -526,6 +547,9 @@ const createDraft = async (auth, body, req) => {
     let customer = await ensureCustomer(tx, auth.companyId, body);
     for (const item of items) {
       if (remainingQuantity(item) <= 0) {
+        throw new ApiError(409, "Source is already billed or reserved on a draft");
+      }
+      if (item.timeEntryId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) {
         throw new ApiError(409, "Source is already billed or reserved on a draft");
       }
       if (!customer) {
@@ -637,19 +661,7 @@ const createDraftFromSale = async (auth, body, req) => {
     include: { inventoryPart: true },
   });
   if (!sale) throw new ApiError(404, "Sale line not found");
-  const movement = await prisma.stockMovement.findFirst({
-    where: {
-      companyId: auth.companyId,
-      inventoryPartId: sale.inventoryPartId,
-      type: "consumption",
-      sourceType: { in: ["direct", "offer"] },
-      occurredAt: {
-        gte: new Date(sale.occurredAt.getTime() - 5000),
-        lte: new Date(sale.occurredAt.getTime() + 5000),
-      },
-    },
-    orderBy: { occurredAt: "desc" },
-  });
+  const movement = await movementForSale(prisma, auth.companyId, sale);
   if (!movement) throw new ApiError(409, "Sale has no stock movement");
 
   const item = await prisma.$transaction(async (tx) => {
@@ -700,6 +712,7 @@ const removeDraftLine = async (auth, id, lineId, req) => {
     const invoice = await tx.invoice.findFirst({ where: tenantWhere(auth.companyId, { id }) });
     if (!invoice) throw new ApiError(404, "Invoice not found");
     if (!isDraftStatus(invoice.status)) throw new ApiError(409, "Finalized invoices are immutable");
+    if (invoice.kind === "credit_note") throw new ApiError(409, "Credit note lines cannot be removed");
     const line = await tx.invoiceLine.findFirst({
       where: { id: lineId, invoiceId: id, companyId: auth.companyId },
       include: { allocations: true },
@@ -772,8 +785,13 @@ const finalizeInvoice = async (auth, id, req) => {
     });
 
     if (invoice.kind === "credit_note" && invoice.creditsInvoiceId) {
+      const creditedLineIds = invoice.lines.map((line) => line.creditsInvoiceLineId).filter(Boolean);
       const originalLines = await tx.invoiceLine.findMany({
-        where: { companyId: auth.companyId, invoiceId: invoice.creditsInvoiceId },
+        where: {
+          companyId: auth.companyId,
+          invoiceId: invoice.creditsInvoiceId,
+          id: { in: creditedLineIds },
+        },
         include: { allocations: true },
       });
       const timeEntryIds = new Set();
@@ -950,10 +968,7 @@ const getSourceInvoices = async (auth, sourceType, sourceId) => {
   if (!item && (sourceType === "sale" || sourceType === "material")) {
     const sale = await prisma.inventorySaleLine.findFirst({ where: { id: sourceId, companyId: auth.companyId } });
     if (sale) {
-      const movement = await prisma.stockMovement.findFirst({
-        where: { companyId: auth.companyId, inventoryPartId: sale.inventoryPartId, type: "consumption" },
-        orderBy: { occurredAt: "desc" },
-      });
+      const movement = await movementForSale(prisma, auth.companyId, sale);
       if (movement) {
         item = await prisma.billableItem.findFirst({
           where: { companyId: auth.companyId, stockMovementId: movement.id, voidedAt: null },

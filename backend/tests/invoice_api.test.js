@@ -320,4 +320,146 @@ describeDb("Invoice API (integration)", () => {
     const reopened = await uninvoicedFor(A.admin.jwt, entry.id);
     expect(reopened).toBeTruthy();
   });
+
+  test("a partial credit note releases only the sources it still credits", async () => {
+    const first = await approvedEntry(A, { description: "Fiktiv tid krediteres", durationMinutes: 30, billableMinutes: 30 });
+    const second = await approvedEntry(A, { description: "Fiktiv tid bliver stående", durationMinutes: 45, billableMinutes: 45 });
+    const firstItem = await uninvoicedFor(A.admin.jwt, first.id);
+    const secondItem = await uninvoicedFor(A.admin.jwt, second.id);
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({
+      billableItemIds: [firstItem.id, secondItem.id],
+    });
+    expect(draft.status).toBe(201);
+    expect(draft.body.data.items).toHaveLength(2);
+    const finalized = await api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalized.status).toBe(200);
+
+    const credit = await api("post", `/invoices/${draft.body.data.id}/credit-notes`, A.admin.jwt).send({});
+    expect(credit.status).toBe(201);
+    expect(credit.body.data.items).toHaveLength(2);
+    const creditedLine = credit.body.data.items.find((row) => row.timeEntryId === first.id);
+    const keptLine = credit.body.data.items.find((row) => row.timeEntryId === second.id);
+    expect(creditedLine).toBeTruthy();
+    expect(keptLine).toBeTruthy();
+
+    const removed = await api("delete", `/invoices/${credit.body.data.id}/lines/${keptLine.id}`, A.admin.jwt);
+    expect(removed.status).toBe(409);
+
+    await prisma.invoiceLine.delete({ where: { id: keptLine.id } });
+    const reduced = await api("get", `/invoices/${credit.body.data.id}`, A.admin.jwt);
+    expect(reduced.body.data.items).toHaveLength(1);
+    expect(reduced.body.data.items[0].creditsInvoiceLineId).toBe(creditedLine.creditsInvoiceLineId);
+
+    const finalizedCredit = await api("post", `/invoices/${credit.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalizedCredit.status).toBe(200);
+
+    const reopened = await uninvoicedFor(A.admin.jwt, first.id);
+    expect(reopened).toBeTruthy();
+    const stillBilled = await uninvoicedFor(A.admin.jwt, second.id);
+    expect(stillBilled).toBeFalsy();
+    const stored = await prisma.timeEntry.findFirst({ where: { id: second.id } });
+    expect(stored.billingStatus).toBe("billed");
+  });
+
+  test("legacy invoiced time is not offered or billed again", async () => {
+    const entry = await approvedEntry(A, {
+      description: "Fiktiv allerede faktureret tid",
+      durationMinutes: 90,
+      billableMinutes: 90,
+      billingStatus: "unbilled",
+    });
+    const legacy = await prisma.invoice.create({
+      data: {
+        companyId: A.company.id,
+        customerId: A.customer.id,
+        invoiceNumber: `LEG-${crypto.randomUUID().slice(0, 8)}`,
+        status: "sent",
+        issueDate: new Date("2026-06-01"),
+        subtotalAmount: 1200,
+        totalAmount: 1200,
+      },
+    });
+    await prisma.invoiceTimeLine.create({
+      data: {
+        companyId: A.company.id,
+        invoiceId: legacy.id,
+        timeEntryId: entry.id,
+        lineNumber: 1,
+        description: "Fiktiv allerede faktureret tid",
+        hours: 1.5,
+        hourlyRate: 800,
+        lineTotal: 1200,
+      },
+    });
+
+    const offered = await uninvoicedFor(A.admin.jwt, entry.id);
+    expect(offered).toBeFalsy();
+
+    const item = await prisma.billableItem.create({
+      data: {
+        companyId: A.company.id,
+        sourceType: "time",
+        timeEntryId: entry.id,
+        customerId: A.customer.id,
+        quantity: 90,
+        unit: "minute",
+        unitPrice: 800,
+        amount: 1200,
+        description: "Fiktiv allerede faktureret tid",
+      },
+    });
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    expect(draft.status).toBe(409);
+    const again = await uninvoicedFor(A.admin.jwt, entry.id);
+    expect(again).toBeFalsy();
+  });
+
+  test("each sale line invoices its own stock movement", async () => {
+    const created = await api("post", "/inventory", A.warehouse.jwt).send({
+      name: "Fiktiv dobbeltsalg",
+      partNumber: `SAL-${crypto.randomUUID().slice(0, 8)}`,
+      quantity: 4,
+      unitPrice: 100,
+      purchasePrice: 40,
+    });
+    expect(created.status).toBe(201);
+    const firstSale = await api("post", `/inventory/${created.body.data.id}/consume`, A.warehouse.jwt).send({
+      quantity: 1,
+      sale: { unitSalePrice: 100, partName: "Fiktiv dobbeltsalg", partNumber: created.body.data.partNumber, source: "direct" },
+    });
+    const secondSale = await api("post", `/inventory/${created.body.data.id}/consume`, A.warehouse.jwt).send({
+      quantity: 1,
+      sale: { unitSalePrice: 250, partName: "Fiktiv dobbeltsalg", partNumber: created.body.data.partNumber, source: "direct" },
+    });
+    expect(firstSale.status).toBe(200);
+    expect(secondSale.status).toBe(200);
+
+    const firstRow = await prisma.inventorySaleLine.findFirst({ where: { id: firstSale.body.data.saleLine.id } });
+    const secondRow = await prisma.inventorySaleLine.findFirst({ where: { id: secondSale.body.data.saleLine.id } });
+    expect(firstRow.stockMovementId).toBeTruthy();
+    expect(secondRow.stockMovementId).toBeTruthy();
+    expect(firstRow.stockMovementId).not.toBe(secondRow.stockMovementId);
+
+    const firstDraft = await api("post", "/invoices/from-sale", A.warehouse.jwt).send({
+      saleLineId: firstRow.id,
+      customerId: A.customer.id,
+    });
+    const secondDraft = await api("post", "/invoices/from-sale", A.admin.jwt).send({
+      saleLineId: secondRow.id,
+      customerId: A.customer.id,
+    });
+    expect(firstDraft.status).toBe(201);
+    expect(secondDraft.status).toBe(201);
+    expect(firstDraft.body.data.items[0].source.stockMovementId).toBe(firstRow.stockMovementId);
+    expect(secondDraft.body.data.items[0].source.stockMovementId).toBe(secondRow.stockMovementId);
+    expect(Number(firstDraft.body.data.total)).toBe(100);
+    expect(Number(secondDraft.body.data.total)).toBe(250);
+
+    const firstSource = await api("get", `/billing/sources/sale/${firstRow.id}`, A.admin.jwt);
+    const secondSource = await api("get", `/billing/sources/sale/${secondRow.id}`, A.admin.jwt);
+    expect(firstSource.status).toBe(200);
+    expect(secondSource.status).toBe(200);
+    expect(firstSource.body.data.invoices.map((row) => row.invoiceId)).toEqual([firstDraft.body.data.id]);
+    expect(secondSource.body.data.invoices.map((row) => row.invoiceId)).toEqual([secondDraft.body.data.id]);
+  });
 });

@@ -131,7 +131,7 @@ const writeMovement = async (tx, { companyId, part, type, delta, actorUserId, so
       status: nextQty <= 0 ? "out_of_stock" : nextQty <= Number(part.minimumStockLevel) ? "low_stock" : "active",
     },
   });
-  await tx.stockMovement.create({
+  const movement = await tx.stockMovement.create({
     data: {
       companyId,
       inventoryPartId: part.id,
@@ -145,7 +145,7 @@ const writeMovement = async (tx, { companyId, part, type, delta, actorUserId, so
       actorUserId: actorUserId || null,
     },
   });
-  return updated;
+  return { part: updated, movement };
 };
 
 const applyQuantityChange = async (tx, { companyId, partId, delta, type, actorUserId, sourceType, sourceId, note, unitCost }) => {
@@ -154,7 +154,7 @@ const applyQuantityChange = async (tx, { companyId, partId, delta, type, actorUs
   }
   await lockPart(tx, companyId, partId);
   const part = await loadPart(companyId, partId, tx);
-  return writeMovement(tx, {
+  const written = await writeMovement(tx, {
     companyId,
     part,
     type,
@@ -165,6 +165,7 @@ const applyQuantityChange = async (tx, { companyId, partId, delta, type, actorUs
     note,
     unitCost,
   });
+  return written.part;
 };
 
 const listParts = async (auth, query = {}) => {
@@ -222,7 +223,7 @@ const createPartRecord = async (tx, auth, body, req, sourceType = "manual") => {
   });
   let part = created;
   if (quantity !== 0) {
-    part = await writeMovement(tx, {
+    part = (await writeMovement(tx, {
       companyId: auth.companyId,
       part: created,
       type: "receipt",
@@ -231,7 +232,7 @@ const createPartRecord = async (tx, auth, body, req, sourceType = "manual") => {
       sourceType,
       sourceId: created.id,
       unitCost: purchasePrice,
-    });
+    })).part;
   }
   await recordAuditLog({
     tx,
@@ -282,7 +283,7 @@ const updatePart = async (auth, id, body, req) => {
       const nextQty = qty(parseDanishNumber(body.quantity) ?? 0);
       const delta = qty(nextQty - Number(part.quantityInStock));
       if (delta !== 0) {
-        part = await writeMovement(tx, {
+        part = (await writeMovement(tx, {
           companyId: auth.companyId,
           part,
           type: "adjustment",
@@ -290,7 +291,7 @@ const updatePart = async (auth, id, body, req) => {
           actorUserId: auth.userId,
           sourceType: "adjustment",
           sourceId: id,
-        });
+        })).part;
       }
     }
     await recordAuditLog({
@@ -335,7 +336,7 @@ const consumeLockedPart = async (tx, auth, id, body, req) => {
   const part = await loadPart(auth.companyId, id, tx);
   const available = qty(Number(part.quantityInStock) - Number(part.quantityReserved));
   if (amount > available) throw new ApiError(409, "Insufficient stock");
-  const updated = await writeMovement(tx, {
+  const written = await writeMovement(tx, {
     companyId: auth.companyId,
     part,
     type: "consumption",
@@ -345,6 +346,7 @@ const consumeLockedPart = async (tx, auth, id, body, req) => {
     sourceId: body.sale?.offerId || body.sourceId || id,
     note: body.note,
   });
+  const updated = written.part;
   let saleLine = null;
   if (body.sale) {
     const unitSalePrice = money(parseDanishNumber(body.sale.unitSalePrice) ?? part.unitPrice) ?? 0;
@@ -352,6 +354,7 @@ const consumeLockedPart = async (tx, auth, id, body, req) => {
       data: {
         companyId: auth.companyId,
         inventoryPartId: id,
+        stockMovementId: written.movement.id,
         partName: body.sale.partName || part.name,
         partNumber: body.sale.partNumber || part.partNumber || "",
         quantity: amount,
