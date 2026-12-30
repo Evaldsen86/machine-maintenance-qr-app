@@ -1,13 +1,13 @@
 const fs = require("fs");
 const path = require("path");
-const ts = require(path.join(__dirname, "../../node_modules/typescript"));
+const vm = require("vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../../src/utils/taskPartsPoll.ts"), "utf8");
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-});
+const source = fs.readFileSync(path.join(__dirname, "../../src/utils/taskPartsPoll.js"), "utf8");
+const compiledSource =
+  source.replace(/export function/g, "function") +
+  "\nmodule.exports = { shouldKeepLocalPartsOnPoll, applyTaskPartsPoll };\n";
 const compiled = { exports: {} };
-new Function("module", "exports", "require", outputText)(compiled, compiled.exports, require);
+vm.runInNewContext(compiledSource, { module: compiled, exports: compiled.exports });
 const { applyTaskPartsPoll, shouldKeepLocalPartsOnPoll } = compiled.exports;
 
 describe("task parts poll", () => {
