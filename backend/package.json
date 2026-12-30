@@ -2,10 +2,12 @@
   "name": "machine-history-qr-backend",
   "version": "1.0.0",
   "description": "Backend server for Machine History QR application",
-  "main": "server.js",
+  "main": "src/server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "nodemon server.js",
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "start:legacy": "node server.js",
+    "dev:legacy": "nodemon server.js",
     "start:v1": "node src/server.js",
     "dev:v1": "nodemon src/server.js",
     "prisma:generate": "prisma generate --schema ../database/prisma/schema.prisma && node -e \"const fs=require('fs');const p=require('path');const src=p.join('..','node_modules','.prisma');const dest=p.join('node_modules','.prisma');if(fs.existsSync(src)){fs.cpSync(src,dest,{recursive:true});console.log('Synced .prisma client into backend/node_modules');}\"",
@@ -15,6 +17,7 @@
     "email:process": "node src/jobs/processEmailOutbox.js",
     "test": "jest --detectOpenHandles",
     "test:db": "jest --runInBand --testTimeout=60000 tests/.*_api.test.js",
+    "test:unit": "jest tests/.*_unit.test.js",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage"
   },

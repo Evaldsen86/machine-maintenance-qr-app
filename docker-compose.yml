@@ -51,10 +51,10 @@ services:
     # that may not exist in the container.
 
   backend:
-    # TODO (Phase 3/4): Add backend production Dockerfile at backend/Dockerfile
+    # Context is the repository root so the Prisma schema in database/ is available.
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: maskiina-backend
     restart: unless-stopped
     environment:
@@ -69,6 +69,21 @@ services:
 
       # CORS
       CORS_ORIGIN: ${CORS_ORIGIN}
+
+      # Base URL embedded in QR codes and email links
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+
+      # Email
+      EMAIL_ENABLED: ${EMAIL_ENABLED:-false}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      EMAIL_FROM: ${EMAIL_FROM}
+      EMAIL_JOB_SECRET: ${EMAIL_JOB_SECRET}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASS: ${SMTP_PASS}
 
       # File storage
       STORAGE_TYPE: ${STORAGE_TYPE}
