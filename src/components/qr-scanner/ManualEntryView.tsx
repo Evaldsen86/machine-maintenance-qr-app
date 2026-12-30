@@ -7,9 +7,10 @@ import { Machine } from '@/types';
 interface ManualEntryViewProps {
   onScan: (machineId: string) => void;
   machines: Machine[];
+  mode: 'demo' | 'server' | 'public';
 }
 
-const ManualEntryView: React.FC<ManualEntryViewProps> = ({ onScan, machines }) => {
+const ManualEntryView: React.FC<ManualEntryViewProps> = ({ onScan, machines, mode }) => {
   const [manualCode, setManualCode] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const { toast } = useToast();
@@ -32,6 +33,11 @@ const ManualEntryView: React.FC<ManualEntryViewProps> = ({ onScan, machines }) =
       // Clean the input code
       const cleanCode = manualCode.trim();
       const cleanCodeLower = cleanCode.toLowerCase();
+
+      if (mode !== 'demo') {
+        await onScan(cleanCode);
+        return;
+      }
       
       console.log("Searching for machine with code:", cleanCode, "Total machines:", machines.length);
       
@@ -89,7 +95,6 @@ const ManualEntryView: React.FC<ManualEntryViewProps> = ({ onScan, machines }) =
         setManualCode('');
       } else {
         console.error("No machine found with code:", cleanCode);
-        console.error("Available machines:", machines.map(m => ({ id: m.id, name: m.name, qrCode: m.qrCode })));
         toast({
           variant: "destructive",
           title: "Fejl",
@@ -112,7 +117,7 @@ const ManualEntryView: React.FC<ManualEntryViewProps> = ({ onScan, machines }) =
     <form onSubmit={handleManualSubmit} className="space-y-4">
       <div className="space-y-2">
         <label htmlFor="machine-code" className="text-sm font-medium">
-          Maskine ID / QR-kode
+          {mode === 'demo' ? 'Maskine ID / QR-kode' : mode === 'server' ? 'QR-link, navn eller serienummer' : 'Link fra QR-koden'}
         </label>
         <div className="relative">
           <Input
@@ -120,13 +125,13 @@ const ManualEntryView: React.FC<ManualEntryViewProps> = ({ onScan, machines }) =
             type="text"
             value={manualCode}
             onChange={(e) => setManualCode(e.target.value)}
-            placeholder="Indtast maskine-ID"
+            placeholder={mode === 'demo' ? 'Indtast maskine-ID' : mode === 'server' ? 'Indsæt link eller skriv navn' : 'Indsæt link'}
             className="w-full"
             disabled={isLoading}
           />
         </div>
         <p className="text-xs text-muted-foreground">
-          Indtast maskine ID, QR-kode eller navn. Eksempel: machine-1, 1, eller maskinens navn
+          {mode === 'demo' ? 'Indtast maskine ID, QR-kode eller navn. Eksempel: machine-1, 1, eller maskinens navn' : 'Linket står i QR-koden på maskinen.'}
         </p>
       </div>
       

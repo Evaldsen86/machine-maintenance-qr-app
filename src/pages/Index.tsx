@@ -6,6 +6,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { QrCode, Truck, Wrench, Calendar } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import QRScanner from '@/components/QRScanner';
+import { isDemoMode } from '@/lib/appMode';
+import { isApiConfigured } from '@/lib/apiClient';
 
 const Index = () => {
   const { login, isAuthenticated } = useAuth();
@@ -53,7 +55,7 @@ const Index = () => {
             </div>
             <h1 className="text-3xl font-bold tracking-tight">Maskine QR System</h1>
             <p className="text-muted-foreground">
-              Scan QR koder for at se maskindata, servicehistorik og smøring
+              Log ind, eller scan en QR-kode for at se tekniske oplysninger
             </p>
           </div>
           
@@ -84,7 +86,7 @@ const Index = () => {
                     <label htmlFor="password" className="text-sm font-medium">
                       Adgangskode
                     </label>
-                    <Button variant="link" size="sm" className="h-auto p-0 text-xs">
+                    <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs">
                       Glemt adgangskode?
                     </Button>
                   </div>
@@ -103,9 +105,17 @@ const Index = () => {
                 </Button>
               </form>
               
-              <div className="mt-4 text-center text-sm text-muted-foreground">
-                <p>Administrator login: mje@transport.gl</p>
-              </div>
+              {isDemoMode && (
+                <div className="mt-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-center text-sm text-amber-900">
+                  Lokal demotilstand. Brug fx lars@example.com og en vilkårlig adgangskode.
+                </div>
+              )}
+              {!isDemoMode && !isApiConfigured() && (
+                <p className="mt-4 text-center text-sm text-muted-foreground">
+                  Login er ikke konfigureret. Kontakt systemadministratoren.
+                  {import.meta.env.DEV && ' Start den lokale demo med "npm run demo".'}
+                </p>
+              )}
             </TabsContent>
             
             <TabsContent value="scan" className="animate-slide-up">
@@ -115,7 +125,7 @@ const Index = () => {
                 </div>
                 <h2 className="text-xl font-semibold">Scan en QR-kode</h2>
                 <p className="text-muted-foreground text-sm">
-                  Scan en maskine-QR-kode for hurtigt at se servicehistorik og detaljer uden at logge ind
+                  Scan en maskines QR-kode for at se godkendte tekniske oplysninger
                 </p>
                 <Button
                   onClick={() => setShowQrScanner(true)}

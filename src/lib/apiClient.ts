@@ -62,6 +62,9 @@ export async function apiRequest<T = unknown>(
   });
 
   const json = await res.json().catch(() => ({}));
+  if (res.status === 401 && headers.Authorization) {
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
   if (!res.ok) {
     throw new ApiClientError(
       json?.message || `API-fejl (${res.status})`,
@@ -70,4 +73,15 @@ export async function apiRequest<T = unknown>(
     );
   }
   return json as T;
+}
+
+export const SESSION_EXPIRED_EVENT = "maskiina:session-expired";
+
+export async function apiBlob(path: string): Promise<Blob> {
+  const token = getAccessToken();
+  const res = await fetch(`${getApiBaseUrl()}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new ApiClientError(`API-fejl (${res.status})`, res.status);
+  return res.blob();
 }

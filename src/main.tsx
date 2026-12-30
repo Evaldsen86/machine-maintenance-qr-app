@@ -6,7 +6,9 @@ import { BrowserRouter } from 'react-router-dom'
 import { toast } from '@/hooks/use-toast';
 
 // Register a service worker to cache blob URLs if browser supports it
-if ('serviceWorker' in navigator) {
+const isPublicQrVisit = window.location.pathname.startsWith('/q/');
+
+if ('serviceWorker' in navigator && !isPublicQrVisit) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').then(registration => {
       console.log('ServiceWorker registration successful with scope: ', registration.scope);
@@ -63,7 +65,7 @@ const initIndexedDB = () => {
 };
 
 // Start the initialization
-initIndexedDB();
+if (!isPublicQrVisit) initIndexedDB();
 
 createRoot(document.getElementById("root")!).render(
   <BrowserRouter>

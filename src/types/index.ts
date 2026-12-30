@@ -14,6 +14,16 @@ export interface User {
   passcode?: string;
   canRegisterService?: boolean;
   canRegisterLubrication?: boolean;
+  /** Granted by the backend; absent for demo users. */
+  capabilities?: Capabilities;
+}
+
+export interface Capabilities {
+  readMachines: boolean;
+  manageMachines: boolean;
+  managePublicQr: boolean;
+  readTimeEntries: boolean;
+  readAllTimeEntries: boolean;
 }
 
 export interface Location {

@@ -14,7 +14,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
-import { isSupabaseConfigured, machineService, type Machine } from '@/lib/supabase';
+import { isDemoMode } from '@/lib/appMode';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -22,7 +22,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
 
 interface MachineQRSectionProps {
-  machine: Machine;
+  machine: { id: string | number; name: string };
+  /** Server-issued public URL. Required outside local demo mode. */
+  qrValue?: string;
 }
 
 interface QRCodeOptions {
@@ -39,11 +41,12 @@ interface QRCodeOptions {
   logoUrl?: string;
 }
 
-const useMock = import.meta.env.VITE_USE_MOCK_DATA === 'true';
+const escapeHtml = (v: string | number) =>
+  String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine }) => {
+export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine, qrValue }) => {
   // Defensive check for required props
-  if (!machine || !machine.id || !machine.name) {
+  if (!machine || !machine.id || !machine.name || (!qrValue && !isDemoMode)) {
     return (
       <Card>
         <CardHeader>
@@ -111,7 +114,7 @@ export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine }) =
         }
       }
 
-      const qrData = JSON.stringify({
+      const qrData = qrValue ?? JSON.stringify({
         id: machineId,
         name: machineName,
         version: '1.0',
@@ -203,22 +206,6 @@ export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine }) =
         }
       }
       
-      // Saving QR options to legacy Supabase is best-effort and must not block the QR code.
-      if (isSupabaseConfigured && Number.isFinite(Number(machineId))) {
-        try {
-          await machineService.updateMachine(Number(machineId), {
-            qr_data: {
-              ...options,
-              format: options.format || 'png',
-              includeLogo: options.includeLogo || false,
-              logoSize: options.logoSize || 50,
-            }
-          });
-        } catch (error) {
-          console.warn('Could not save QR options to Supabase:', error);
-        }
-      }
-      
       setQrImage(qrDataUrl);
       setRetryCount(0);
     } catch (error) {
@@ -251,25 +238,8 @@ export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine }) =
   };
 
   useEffect(() => {
-    const loadMachineData = async () => {
-      if (!isSupabaseConfigured) {
-        generateQRCode();
-        return;
-      }
-      try {
-        const machine = await machineService.getMachineById(machineId);
-        if (machine.qr_data) {
-          setQrOptions(machine.qr_data);
-        }
-        generateQRCode(machine.qr_data || qrOptions);
-      } catch (error) {
-        console.error('Error loading machine data:', error);
-        generateQRCode();
-      }
-    };
-    
-    loadMachineData();
-  }, [machineId, machineName]);
+    generateQRCode();
+  }, [machineId, machineName, qrValue]);
 
   const handlePrint = () => {
     if (!qrImage) return;
@@ -286,7 +256,7 @@ export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine }) =
     printWindow.document.write(`
       <html>
         <head>
-          <title>Print QR Code - ${machineName}</title>
+          <title>Print QR Code - ${escapeHtml(machineName)}</title>
           <style>
             body { 
               display: flex;
@@ -346,8 +316,8 @@ export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine }) =
         </head>
         <body>
           <div class="container">
-            <h1>${machineName}</h1>
-            <div class="info">Machine ID: ${machineId}</div>
+            <h1>${escapeHtml(machineName)}</h1>
+            ${qrValue ? '' : `<div class="info">Machine ID: ${escapeHtml(machineId)}</div>`}
             ${qrOptions.format === 'svg' ? qrImage : `<img src="${qrImage}" alt="QR Code" />`}
             <div class="metadata">
               <div class="metadata-item">
@@ -470,25 +440,25 @@ export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine }) =
       </CardHeader>
       <CardContent className="flex flex-col items-center gap-4">
         {loading ? (
-          <div className="w-[300px] h-[300px] animate-pulse bg-muted rounded-lg" />
+          <div className="w-full max-w-[300px] aspect-square animate-pulse bg-muted rounded-lg" />
         ) : qrImage ? (
           qrOptions.format === 'svg' ? (
             <div 
               className={cn(
-                "w-[300px] h-[300px] overflow-auto max-h-[90vh]",
+                "w-full max-w-[300px] aspect-square overflow-auto max-h-[90vh]",
               )}
               dangerouslySetInnerHTML={{ __html: qrImage }}
             />
           ) : (
-            <img src={qrImage} alt="QR Code" className="w-[300px] h-[300px]" />
+            <img src={qrImage} alt="QR Code" className="w-full max-w-[300px] aspect-square" />
           )
         ) : (
-          <div className="w-[300px] h-[300px] flex items-center justify-center bg-muted rounded-lg">
+          <div className="w-full max-w-[300px] aspect-square flex items-center justify-center bg-muted rounded-lg">
             Kunne ikke generere QR-kode
           </div>
         )}
         
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-center gap-2">
           <Button onClick={handlePrint} disabled={!qrImage}>
             <Printer className="mr-2 h-4 w-4" />
             Print

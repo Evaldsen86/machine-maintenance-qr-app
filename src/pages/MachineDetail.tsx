@@ -23,7 +23,6 @@ import { useIsMobile } from '@/hooks/use-mobile';
 
 // Components
 import MachineOverview from '@/components/MachineOverview';
-import PublicAccessBanner from '@/components/machine/PublicAccessBanner';
 import MachineDetailHeader from '@/components/machine/MachineDetailHeader';
 import MachineDetailTabs from '@/components/machine/MachineDetailTabs';
 import MachineOffersCard from '@/components/machine/MachineOffersCard';
@@ -44,7 +43,7 @@ const MachineDetail = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { isAuthenticated, isPublicAccess, setPublicAccess, user, hasPermission } = useAuth();
+  const { isAuthenticated, user, hasPermission } = useAuth();
   const { getMachine, updateTask, updateMachine, deleteMachine } = useMachines();
   const [selectedEquipmentType, setSelectedEquipmentType] = useState<string>('truck');
   const [machineDocuments, setMachineDocuments] = useState<Document[]>([]);
@@ -59,7 +58,6 @@ const MachineDetail = () => {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [show3DDialog, setShow3DDialog] = useState(false);
-  const [comingFromQRCode, setComingFromQRCode] = useState(false);
   const [processingAction, setProcessingAction] = useState(false);
   const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
   
@@ -72,21 +70,8 @@ const MachineDetail = () => {
       
       try {
         const url = new URL(window.location.href);
-        const hasQrParam = url.searchParams.has('qr');
         const timestamp = url.searchParams.get('t');
         
-        if (hasQrParam || !isAuthenticated) {
-          console.log("QR mode detected or user not authenticated, setting public access");
-          setPublicAccess(true);
-          if (hasQrParam) {
-            setComingFromQRCode(true);
-            // Show a welcome message for QR code access
-            toast({
-              title: "Velkommen til maskinedata",
-              description: "Du har adgang via QR-kode scanning",
-            });
-          }
-        }
         
         // Try to find the machine with the exact ID first
         let foundMachine = getMachine(id || '');
@@ -132,7 +117,7 @@ const MachineDetail = () => {
     };
     
     loadMachine();
-  }, [id, setPublicAccess, isAuthenticated]);
+  }, [id, isAuthenticated]);
 
   useEffect(() => {
     if (machineState) {
@@ -666,7 +651,6 @@ const MachineDetail = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
-      {isPublicAccess && <PublicAccessBanner />}
       <MachineDetailHeader 
         machine={machineState} 
         onEdit={handleMachineEdit}
@@ -675,8 +659,7 @@ const MachineDetail = () => {
       />
       
       <main className="flex-1 page-container py-8 overflow-y-auto">
-        {/* Always show MobileFriendlyViewer on mobile devices or QR code visits */}
-        {(comingFromQRCode || isMobile) && machineState && (
+        {isMobile && machineState && (
           <MobileFriendlyViewer machine={machineState} />
         )}
 
