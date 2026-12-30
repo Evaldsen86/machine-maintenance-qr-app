@@ -224,6 +224,8 @@ model Company {
   billableItems     BillableItem[]
   billingAllocations BillingAllocation[]
   financialAdjustments FinancialAdjustment[]
+  uninvoicedDelays  UninvoicedDelay[]
+  uninvoicedReminders UninvoicedReminder[]
   notificationSettings CompanyNotificationSetting[]
   emailOutbox       EmailOutbox[]
   publicQrSetting   CompanyPublicQrSetting?
@@ -279,6 +281,7 @@ model User {
   invoicesCreated   Invoice[]   @relation("InvoiceCreatedBy")
   invoicesApproved  Invoice[]   @relation("InvoiceApprovedBy")
   invoicesFinalized Invoice[]   @relation("InvoiceFinalizedBy")
+  uninvoicedDelays  UninvoicedDelay[] @relation("UninvoicedDelayActor")
   projectsManaged   Project[]   @relation("ProjectManager")
   workOrdersResponsible WorkOrder[] @relation("WorkOrderResponsible")
   workOrdersApproved WorkOrder[] @relation("WorkOrderApprovedBy")
@@ -1776,4 +1779,38 @@ model Notification {
   @@unique([companyId, dedupKey])
   @@index([companyId, userId, createdAt])
   @@map("notifications")
+}
+
+model UninvoicedDelay {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  sourceKind  String   @map("source_kind")
+  sourceId    String   @map("source_id") @db.Uuid
+  reason      String
+  note        String?
+  actorUserId String   @map("actor_user_id") @db.Uuid
+  recordedAt  DateTime @default(now()) @map("recorded_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  actor       User     @relation("UninvoicedDelayActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, sourceKind, sourceId, recordedAt])
+  @@map("uninvoiced_delays")
+}
+
+model UninvoicedReminder {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  sourceKind    String   @map("source_kind")
+  sourceId      String   @map("source_id") @db.Uuid
+  thresholdDays Int      @map("threshold_days")
+  sentAt        DateTime @default(now()) @map("sent_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, sourceKind, sourceId, thresholdDays], map: "uninvoiced_reminders_once_key")
+  @@index([companyId, sourceId])
+  @@map("uninvoiced_reminders")
 }

@@ -792,6 +792,7 @@ const adminOverride = async (auth, id, body, req) => {
   }
 
   const updated = await prisma.$transaction(async (tx) => {
+    await invoiceService.lockTimeEntryClosure(tx, auth.companyId, id);
     const row = await conditionalUpdate(tx, {
       id,
       companyId: auth.companyId,
@@ -821,7 +822,7 @@ const adminOverride = async (auth, id, body, req) => {
     await resolveForEntry(tx, row);
 
     return row;
-  });
+  }, { timeout: 20000 });
 
   return enrichSerializedEntry(updated, auth);
 };
@@ -1164,6 +1165,7 @@ const deleteTimeEntry = async (auth, id, req) => {
   }
 
   await prisma.$transaction(async (tx) => {
+    await invoiceService.lockTimeEntryClosure(tx, auth.companyId, id);
     const result = await tx.timeEntry.updateMany({
       where: tenantWhere(auth.companyId, {
         id,
@@ -1200,7 +1202,7 @@ const deleteTimeEntry = async (auth, id, req) => {
       details: { soft: true },
       ...auditCtx(req),
     });
-  });
+  }, { timeout: 20000 });
 
   return { id, deleted: true };
 };

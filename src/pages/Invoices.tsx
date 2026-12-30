@@ -43,6 +43,8 @@ const statusVariants: Record<string, "default" | "secondary" | "destructive" | "
   void: 'destructive',
 };
 
+type DelayReason = 'missing_hours' | 'awaiting_customer_po' | 'dispute' | 'missing_parts_price' | 'other';
+
 type UninvoicedItem = {
   id: string;
   description: string;
@@ -53,6 +55,25 @@ type UninvoicedItem = {
   amount: number;
   saleLineId?: string | null;
   source?: { sourceType?: string; sourceId?: string; timeEntryId?: string | null; saleLineId?: string | null };
+};
+
+type OverviewItem = UninvoicedItem & {
+  ageDays?: number;
+  delay?: { reason: string; note?: string | null; actorName?: string | null; recordedAt?: string } | null;
+};
+
+type Overview = {
+  count: number;
+  totalAmount: number;
+  items: OverviewItem[];
+};
+
+const DELAY_LABELS: Record<DelayReason, string> = {
+  missing_hours: 'Mangler timer',
+  awaiting_customer_po: 'Afventer kundens PO',
+  dispute: 'Uenighed',
+  missing_parts_price: 'Mangler reservedelspris',
+  other: 'Andet',
 };
 
 type AdjustmentRow = {
@@ -89,6 +110,10 @@ const Invoices: React.FC = () => {
   const [billingAdjustMinutes, setBillingAdjustMinutes] = useState('');
   const [billingAdjustReason, setBillingAdjustReason] = useState('');
   const [billingAdjustTimeEntryId, setBillingAdjustTimeEntryId] = useState('');
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [delayReason, setDelayReason] = useState<Record<string, DelayReason>>({});
+  const [delayNote, setDelayNote] = useState<Record<string, string>>({});
+  const [savingDelayId, setSavingDelayId] = useState<string | null>(null);
 
   const filteredInvoices = useMemo(() => {
     let result = invoices;
@@ -142,6 +167,16 @@ const Invoices: React.FC = () => {
     }
   };
 
+  const loadOverview = async () => {
+    if (!apiMode) return;
+    try {
+      const data = await api<Overview>('/billing/uninvoiced-overview');
+      setOverview(data);
+    } catch {
+      setOverview(null);
+    }
+  };
+
   const loadAdjustments = async () => {
     if (!apiMode) return;
     try {
@@ -154,8 +189,31 @@ const Invoices: React.FC = () => {
 
   useEffect(() => {
     loadUninvoiced();
+    loadOverview();
     loadAdjustments();
   }, [apiMode, invoices.length]);
+
+  const saveDelay = async (sourceId: string) => {
+    const reason = delayReason[sourceId];
+    if (!reason) return;
+    setSavingDelayId(sourceId);
+    try {
+      await api(`/billing/uninvoiced/${sourceId}/delay`, 'POST', {
+        reason,
+        note: delayNote[sourceId] || undefined,
+      });
+      await loadOverview();
+      toast({ title: 'Forsinkelsesårsag gemt', description: 'Årsag, aktør og tidspunkt er registreret.' });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Årsagen blev ikke gemt',
+        description: err instanceof Error ? err.message : 'Kilden er måske allerede faktureret.',
+      });
+    } finally {
+      setSavingDelayId(null);
+    }
+  };
 
   const createDraftFromSources = async () => {
     const chosen = uninvoiced.filter((row) => selectedSources.includes(row.id));
@@ -191,6 +249,7 @@ const Invoices: React.FC = () => {
       });
       setSelectedSources([]);
       await loadUninvoiced();
+      await loadOverview();
       toast({ title: 'Kladde oprettet', description: 'Fakturaen er gemt som kladde og kan gennemgås før færdiggørelse.' });
     } catch (err) {
       toast({
@@ -233,32 +292,78 @@ const Invoices: React.FC = () => {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
+              {overview && (
+                <p className="text-sm text-muted-foreground" data-testid="uninvoiced-overview-total">
+                  Åben total: {formatCurrency(overview.totalAmount)} · {overview.count} kilder
+                </p>
+              )}
               {uninvoiced.length === 0 ? (
                 <p className="text-sm text-muted-foreground">Ingen godkendte kilder klar til fakturering.</p>
               ) : (
-                uninvoiced.map((row) => (
-                  <label key={row.id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="checkbox"
-                        checked={selectedSources.includes(row.id)}
-                        onChange={(e) => {
-                          setSelectedSources((prev) =>
-                            e.target.checked ? [...prev, row.id] : prev.filter((id) => id !== row.id)
-                          );
-                        }}
-                      />
-                      <div>
-                        <div className="font-medium">{row.description}</div>
-                        <div className="text-sm text-muted-foreground">
-                          {row.customerName || 'Kunde'} · {row.source?.sourceType === 'time' ? 'Tidsregistrering' : 'Materiale'}
-                          {row.source?.sourceId ? ` · ${row.source.sourceId}` : ''}
+                uninvoiced.map((row) => {
+                  const extra = overview?.items.find((item) => item.id === row.id);
+                  return (
+                    <div key={row.id} className="rounded-lg border p-3 space-y-3" data-testid={`uninvoiced-source-${row.id}`}>
+                      <label className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <input
+                            type="checkbox"
+                            checked={selectedSources.includes(row.id)}
+                            onChange={(e) => {
+                              setSelectedSources((prev) =>
+                                e.target.checked ? [...prev, row.id] : prev.filter((id) => id !== row.id)
+                              );
+                            }}
+                          />
+                          <div>
+                            <div className="font-medium">{row.description}</div>
+                            <div className="text-sm text-muted-foreground">
+                              {row.customerName || 'Kunde'} · {row.source?.sourceType === 'time' ? 'Tidsregistrering' : 'Materiale'}
+                              {row.source?.sourceId ? ` · ${row.source.sourceId}` : ''}
+                              {extra?.ageDays != null ? ` · ${extra.ageDays} dage` : ''}
+                            </div>
+                            {extra?.delay && (
+                              <div className="text-sm" data-testid={`delay-saved-${row.id}`}>
+                                Forsinkelse: {DELAY_LABELS[extra.delay.reason as DelayReason] || extra.delay.reason}
+                                {extra.delay.note ? ` · ${extra.delay.note}` : ''}
+                                {extra.delay.actorName ? ` · ${extra.delay.actorName}` : ''}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
+                        <div className="font-medium">{formatCurrency(row.amount)}</div>
+                      </label>
+                      {Boolean(user?.capabilities?.manageInvoices) && (
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <select
+                            className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+                            value={delayReason[row.id] || ''}
+                            onChange={(e) => setDelayReason((prev) => ({ ...prev, [row.id]: e.target.value as DelayReason }))}
+                            aria-label="Forsinkelsesårsag"
+                          >
+                            <option value="">Vælg forsinkelsesårsag</option>
+                            {Object.entries(DELAY_LABELS).map(([value, label]) => (
+                              <option key={value} value={value}>{label}</option>
+                            ))}
+                          </select>
+                          <Input
+                            value={delayNote[row.id] || ''}
+                            onChange={(e) => setDelayNote((prev) => ({ ...prev, [row.id]: e.target.value }))}
+                            placeholder="Note"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={!delayReason[row.id] || savingDelayId === row.id}
+                            onClick={() => saveDelay(row.id)}
+                          >
+                            Gem årsag
+                          </Button>
+                        </div>
+                      )}
                     </div>
-                    <div className="font-medium">{formatCurrency(row.amount)}</div>
-                  </label>
-                ))
+                  );
+                })
               )}
               {uninvoiced.some((row) => selectedSources.includes(row.id) && !row.customerId) && (
                 <Input

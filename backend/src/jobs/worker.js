@@ -9,6 +9,7 @@ const queue = require("./queue");
 const { processEmailOutbox, getProvider } = require("../email/emailDispatcher");
 const { companiesWithDueEmails } = require("../email/emailOutboxService");
 const engine = require("../automation/engine");
+const uninvoicedOverviewService = require("../services/uninvoicedOverviewService");
 
 const DAY = 24 * 3600 * 1000;
 const num = (key, fallback) => {
@@ -33,6 +34,8 @@ const handlers = {
     return total;
   },
   "jobs.prune": async (job, { now }) => pruneCompanyJobs(job.companyId, now, job.id),
+  "billing.uninvoiced_reminders": async (job, { now }) =>
+    uninvoicedOverviewService.runRemindersForCompany(job.companyId, now),
 };
 
 /** Queue at most one outbox job per company that has mail waiting. */
@@ -65,6 +68,41 @@ const enqueueOutboxJobs = async (now, companyIds) => {
           });
         }
       }
+    });
+  }
+};
+
+const enqueueUninvoicedReminderJobs = async (now, companyIds) => {
+  const companies = await prisma.company.findMany({
+    where: {
+      status: "active",
+      deletedAt: null,
+      ...(companyIds ? { id: { in: companyIds } } : {}),
+    },
+    select: { id: true },
+  });
+  const day = now.toISOString().slice(0, 10);
+  for (const { id: companyId } of companies) {
+    await prisma.$transaction(async (tx) => {
+      const created = await queue.enqueueJob(
+        {
+          companyId,
+          type: "billing.uninvoiced_reminders",
+          runAt: now,
+          idempotencyKey: `uninvoiced-reminders:${day}`,
+        },
+        tx
+      );
+      if (!created) return;
+      const { recordAuditLog } = require("../services/auditLogService");
+      await recordAuditLog({
+        tx,
+        companyId,
+        action: "create",
+        entityType: "job",
+        entityId: created.id,
+        details: { type: "billing.uninvoiced_reminders", trigger: "schedule" },
+      });
     });
   }
 };
@@ -138,6 +176,7 @@ const createWorker = (opts = {}) => {
     if (recovered) log("jobs_recovered", { count: recovered });
     await queue.fireDueSchedules({ now, companyIds, maxAttemptsFor });
     await enqueueOutboxJobs(now, companyIds);
+    await enqueueUninvoicedReminderJobs(now, companyIds);
     if (now.getTime() - lastPrune > 3600 * 1000) {
       lastPrune = now.getTime();
       await enqueuePruneJobs(now, companyIds);
@@ -259,4 +298,4 @@ const pruneCompanyJobs = async (companyId, now = new Date(), pruneJobId = null) 
   });
 };
 
-module.exports = { createWorker, handlers, pruneCompanyJobs, enqueueOutboxJobs, enqueuePruneJobs };
+module.exports = { createWorker, handlers, pruneCompanyJobs, enqueueOutboxJobs, enqueuePruneJobs, enqueueUninvoicedReminderJobs };
