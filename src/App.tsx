@@ -23,6 +23,7 @@ import ServerSettings from "./pages/ServerSettings";
 import Automation from "./pages/Automation";
 import PublicQr from "./pages/PublicQr";
 import ServerUsers from "./pages/ServerUsers";
+import AuditLog from "./pages/AuditLog";
 import ChangePassword from "./pages/ChangePassword";
 import { useState } from "react";
 import Navbar from "@/components/Navbar";
@@ -107,6 +108,11 @@ const ServerRoutes = () => {
           <ServerUsers />
         </RoleRoute>
       } />
+      <Route path="/revisionslog" element={
+        <RoleRoute allowed={hasPermission('admin')}>
+          <AuditLog />
+        </RoleRoute>
+      } />
       <Route path="/skift-adgangskode" element={
         <ProtectedRoute allowPasswordChange>
           <ChangePassword />
@@ -173,6 +179,11 @@ const DemoRoutes = () => (
       <Route path="/user-management" element={
         <AdminRoute>
           <UserManagement />
+        </AdminRoute>
+      } />
+      <Route path="/revisionslog" element={
+        <AdminRoute>
+          <AuditLog />
         </AdminRoute>
       } />
       <Route path="/inventory" element={
