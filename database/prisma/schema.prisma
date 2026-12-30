@@ -201,6 +201,9 @@ model Company {
   serviceRecords    ServiceRecord[]
   oilInformation    OilInformation[]
   inventoryParts    InventoryPart[]
+  stockMovements    StockMovement[]
+  inventoryReservations InventoryReservation[]
+  inventorySaleLines InventorySaleLine[]
   offers            Offer[]
   offerLines        OfferLine[]
   auditLogs         AuditLog[]
@@ -274,6 +277,9 @@ model User {
   notifications     Notification[]
   authSessions      AuthSession[]
   rateCards         RateCard[]     @relation("RateCardEmployee")
+  stockMovements    StockMovement[]
+  inventoryReservations InventoryReservation[]
+  inventorySaleLines InventorySaleLine[]
 
   @@unique([companyId, email])
   @@unique([companyId, id])
@@ -616,8 +622,12 @@ model InventoryPart {
   category          String?
   unit              String?             @default("pcs")
   quantityInStock   Decimal             @default(0) @map("quantity_in_stock") @db.Decimal(14, 3)
+  quantityReserved  Decimal             @default(0) @map("quantity_reserved") @db.Decimal(14, 3)
   minimumStockLevel Decimal             @default(0) @map("minimum_stock_level") @db.Decimal(14, 3)
   locationName      String?             @map("location_name")
+  purchasePrice     Decimal?            @map("purchase_price") @db.Decimal(14, 2)
+  unitPrice         Decimal             @default(0) @map("unit_price") @db.Decimal(14, 2)
+  marginPercent     Decimal?            @map("margin_percent") @db.Decimal(8, 2)
   status            InventoryPartStatus @default(active)
   metadata          Json?
   createdAt         DateTime            @default(now()) @map("created_at")
@@ -627,12 +637,86 @@ model InventoryPart {
   company           Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
   offerLines        OfferLine[]
   timeEntryParts    TimeEntryPart[]
+  stockMovements    StockMovement[]
+  reservations      InventoryReservation[]
+  saleLines         InventorySaleLine[]
 
   @@unique([companyId, sku])
   @@index([companyId, partNumber])
   @@index([companyId, status])
   @@index([companyId, deletedAt])
   @@map("inventory_parts")
+}
+
+/// Append-only stock ledger. quantityInStock changes only together with a movement.
+model StockMovement {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId        String   @map("company_id") @db.Uuid
+  inventoryPartId  String   @map("inventory_part_id") @db.Uuid
+  type             String
+  quantityDelta    Decimal  @map("quantity_delta") @db.Decimal(14, 3)
+  quantityAfter    Decimal  @map("quantity_after") @db.Decimal(14, 3)
+  unitCost         Decimal? @map("unit_cost") @db.Decimal(14, 2)
+  sourceType       String?  @map("source_type")
+  sourceId         String?  @map("source_id")
+  note             String?
+  actorUserId      String?  @map("actor_user_id") @db.Uuid
+  occurredAt       DateTime @default(now()) @map("occurred_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  company          Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  inventoryPart    InventoryPart @relation(fields: [inventoryPartId], references: [id], onDelete: Restrict)
+  actor            User?         @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, inventoryPartId, occurredAt])
+  @@index([companyId, occurredAt])
+  @@map("stock_movements")
+}
+
+model InventoryReservation {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId        String    @map("company_id") @db.Uuid
+  inventoryPartId  String    @map("inventory_part_id") @db.Uuid
+  quantity         Decimal   @db.Decimal(14, 3)
+  status           String    @default("active")
+  note             String?
+  actorUserId      String?   @map("actor_user_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  releasedAt       DateTime? @map("released_at")
+
+  company          Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  inventoryPart    InventoryPart @relation(fields: [inventoryPartId], references: [id], onDelete: Restrict)
+  actor            User?         @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, inventoryPartId, status])
+  @@index([companyId, status])
+  @@map("inventory_reservations")
+}
+
+model InventorySaleLine {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId        String   @map("company_id") @db.Uuid
+  inventoryPartId  String   @map("inventory_part_id") @db.Uuid
+  occurredAt       DateTime @default(now()) @map("occurred_at")
+  partName         String   @map("part_name")
+  partNumber       String   @map("part_number")
+  quantity         Decimal  @db.Decimal(14, 3)
+  unitSalePrice    Decimal  @map("unit_sale_price") @db.Decimal(14, 2)
+  lineTotal        Decimal  @map("line_total") @db.Decimal(14, 2)
+  locationSnapshot String?  @map("location_snapshot")
+  source           String   @default("direct")
+  offerId          String?  @map("offer_id")
+  actorUserId      String?  @map("actor_user_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  company          Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  inventoryPart    InventoryPart @relation(fields: [inventoryPartId], references: [id], onDelete: Restrict)
+  actor            User?         @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, occurredAt])
+  @@index([companyId, inventoryPartId])
+  @@map("inventory_sale_lines")
 }
 
 model Offer {

@@ -19,6 +19,7 @@ const {
 } = require("../utils/timeEntryStatus");
 const { snapshotRatesForApproval } = require("./rateService");
 const { capabilitiesFor } = require("../utils/accessControl");
+const { applyTimeEntryPartDelta } = require("./inventoryService");
 
 const tenantWhere = (companyId, extra = {}) => ({
   companyId,
@@ -135,29 +136,37 @@ const serializePartRow = (row) => ({
   totalPrice: Number(row.lineTotal),
 });
 
-const replaceTimeEntryParts = async (tx, companyId, timeEntryId, parts) => {
-  if (parts === undefined) return;
-  await tx.timeEntryPart.updateMany({
+const loadActiveParts = (tx, companyId, timeEntryId) =>
+  tx.timeEntryPart.findMany({
     where: tenantWhere(companyId, { timeEntryId }),
+  });
+
+const replaceTimeEntryParts = async (tx, auth, timeEntryId, parts) => {
+  if (parts === undefined) return;
+  const before = await loadActiveParts(tx, auth.companyId, timeEntryId);
+  await tx.timeEntryPart.updateMany({
+    where: tenantWhere(auth.companyId, { timeEntryId }),
     data: { deletedAt: new Date() },
   });
-  if (!parts?.length) return;
-  for (const part of parts) {
-    const quantity = part.quantity ?? 1;
-    const unitPrice = part.unitPrice ?? 0;
-    await tx.timeEntryPart.create({
-      data: {
-        companyId,
-        timeEntryId,
-        inventoryPartId: part.inventoryPartId || null,
-        name: part.name,
-        partNumber: part.partNumber || null,
-        quantity,
-        unitPrice,
-        lineTotal: quantity * unitPrice,
-      },
-    });
+  if (parts?.length) {
+    for (const part of parts) {
+      const quantity = part.quantity ?? 1;
+      const unitPrice = part.unitPrice ?? 0;
+      await tx.timeEntryPart.create({
+        data: {
+          companyId: auth.companyId,
+          timeEntryId,
+          inventoryPartId: part.inventoryPartId || null,
+          name: part.name,
+          partNumber: part.partNumber || null,
+          quantity,
+          unitPrice,
+          lineTotal: quantity * unitPrice,
+        },
+      });
+    }
   }
+  await applyTimeEntryPartDelta(tx, auth, timeEntryId, before, parts || []);
 };
 
 const enrichSerializedEntry = (entry, auth) => {
@@ -360,7 +369,7 @@ const stopTimer = async (auth, id, body, req) => {
       ...auditCtx(req),
     });
 
-    await replaceTimeEntryParts(tx, auth.companyId, id, body.parts);
+    await replaceTimeEntryParts(tx, auth, id, body.parts);
 
     await resolveForEntry(tx, row);
 
@@ -656,7 +665,7 @@ const patchTimeEntry = async (auth, id, body, req) => {
       data,
     });
 
-    await replaceTimeEntryParts(tx, auth.companyId, id, body.parts);
+    await replaceTimeEntryParts(tx, auth, id, body.parts);
 
     await recordAuditLog({
       tx,
@@ -961,7 +970,7 @@ const createManualTimeEntry = async (auth, body, req) => {
       include: ENTRY_INCLUDE,
     });
 
-    await replaceTimeEntryParts(tx, auth.companyId, created.id, body.parts);
+    await replaceTimeEntryParts(tx, auth, created.id, body.parts);
 
     await recordAuditLog({
       tx,
@@ -1120,10 +1129,12 @@ const deleteTimeEntry = async (auth, id, req) => {
       });
     }
 
+    const beforeParts = await loadActiveParts(tx, auth.companyId, id);
     await tx.timeEntryPart.updateMany({
       where: tenantWhere(auth.companyId, { timeEntryId: id }),
       data: { deletedAt: new Date() },
     });
+    await applyTimeEntryPartDelta(tx, auth, id, beforeParts, []);
 
     await recordAuditLog({
       tx,

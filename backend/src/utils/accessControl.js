@@ -13,6 +13,10 @@ const isFinance = (auth) => Boolean(auth?.roles?.includes("finance"));
 const canReadMachines = (auth) =>
   Boolean(isAdmin(auth) || isTechnician(auth) || auth?.roles?.some((r) => INTERNAL_ROLES.has(r)) || has(auth, PERMISSIONS.READ_MACHINES));
 const canManagePublicQr = (auth) => Boolean(isAdmin(auth) || has(auth, PERMISSIONS.MANAGE_PUBLIC_QR));
+const isWarehouse = (auth) => Boolean(auth?.roles?.includes("lagermand"));
+const canManageInventory = (auth) => Boolean(isAdmin(auth) || isLeader(auth) || isFinance(auth) || isWarehouse(auth));
+const canReadInventory = (auth) => Boolean(canManageInventory(auth) || isTechnician(auth));
+const canReadInventoryCost = (auth) => Boolean(isAdmin(auth) || isFinance(auth) || isLeader(auth) || isWarehouse(auth));
 
 const capabilitiesFor = (auth) => ({
   readMachines: canReadMachines(auth) || canManagePublicQr(auth),
@@ -33,6 +37,10 @@ const capabilitiesFor = (auth) => ({
   readCostRates: Boolean(isAdmin(auth) || isFinance(auth)),
   readSalesRates: Boolean(isAdmin(auth) || isFinance(auth) || isLeader(auth)),
   exportPayroll: Boolean(isAdmin(auth) || isFinance(auth)),
+  readInventory: canReadInventory(auth),
+  manageInventory: canManageInventory(auth),
+  consumeInventory: canReadInventory(auth),
+  readInventoryCost: canReadInventoryCost(auth),
 });
 
 module.exports = { PERMISSIONS, capabilitiesFor, isFinance };
