@@ -25,4 +25,8 @@ const requireSeedPassword = (env, key) => {
   return value;
 };
 
-module.exports = { isWeakSecret, assertProductionSecrets, requireSeedPassword };
+// Keeps public QR tokens in API paths and /q/ page URLs out of access logs.
+const redactQrTokens = (value) =>
+  typeof value === "string" ? value.replace(/(\/(?:public\/qr|q)\/)[^/?#]+/gi, "$1[redacted]") : value;
+
+module.exports = { redactQrTokens, isWeakSecret, assertProductionSecrets, requireSeedPassword };

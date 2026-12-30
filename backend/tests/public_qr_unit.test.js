@@ -1,6 +1,6 @@
 const QRCode = require("qrcode");
 const { buildPublicMachine, sanitizeFields, PUBLIC_FIELDS } = require("../src/utils/publicQrFields");
-const { assertProductionSecrets, requireSeedPassword } = require("../src/config/security");
+const { redactQrTokens, assertProductionSecrets, requireSeedPassword } = require("../src/config/security");
 const { capabilitiesFor } = require("../src/utils/accessControl");
 const { sanitizeImage } = require("../src/utils/imageSanitizer");
 const { createRateLimiter } = require("../src/middleware/rateLimit");
@@ -89,6 +89,37 @@ describe("images", () => {
     expect(out.mimeType).toBe("image/jpeg");
     expect(out.data.toString("latin1")).not.toContain("SECRET");
   });
+
+  describe("JPEG scans", () => {
+    const b = (...bytes) => Buffer.from(bytes);
+    const seg = (marker, body = "SECRET") => Buffer.concat([b(0xff, marker, 0, body.length + 2), Buffer.from(body)]);
+    const soi = b(0xff, 0xd8);
+    const eoi = b(0xff, 0xd9);
+    const scan = Buffer.concat([seg(0xda, "S"), b(1, 0xff, 0x00, 2, 0xff, 0xd0, 3)]);
+    const table = seg(0xc4, "T");
+
+    test("strips metadata after the first scan and keeps later scans", () => {
+      const jpeg = Buffer.concat([soi, scan, seg(0xfe), seg(0xe1), seg(0xf0), table, scan, seg(0xfe), eoi]);
+      expect(sanitizeImage(jpeg).data).toEqual(Buffer.concat([soi, scan, table, scan, eoi]));
+    });
+
+    test("drops data and further images after the end marker", () => {
+      const jpeg = Buffer.concat([soi, scan, eoi, soi, seg(0xe1), scan, eoi]);
+      expect(sanitizeImage(jpeg).data).toEqual(Buffer.concat([soi, scan, eoi]));
+    });
+
+    test("rejects truncated scans and images without a scan", () => {
+      expect(sanitizeImage(Buffer.concat([soi, scan, seg(0xfe)]))).toBeNull();
+      expect(sanitizeImage(Buffer.concat([soi, seg(0xdb, "0123456789"), eoi]))).toBeNull();
+    });
+  });
+});
+
+test("log redaction hides public QR tokens in paths and referrers", () => {
+  expect(redactQrTokens("/api/v1/public/qr/TOKEN/images/1")).toBe("/api/v1/public/qr/[redacted]/images/1");
+  expect(redactQrTokens("https://app.test/q/TOKEN?visning=offentlig")).toBe("https://app.test/q/[redacted]?visning=offentlig");
+  expect(redactQrTokens("/api/v1/qr-codes/1")).toBe("/api/v1/qr-codes/1");
+  expect(redactQrTokens(undefined)).toBeUndefined();
 });
 
 test("rate limiter blocks after the limit", () => {

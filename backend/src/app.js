@@ -2,6 +2,7 @@ const express = require("express");
 const cors = require("cors");
 const morgan = require("morgan");
 const env = require("./config/env");
+const { redactQrTokens } = require("./config/security");
 const v1Routes = require("./routes/v1");
 const { errorHandler } = require("./middleware/errorHandler");
 const { ApiError } = require("./utils/apiError");
@@ -35,7 +36,8 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(express.json({ limit: "2mb" }));
 // Keep public QR tokens out of access logs.
-morgan.token("url", (req) => (req.originalUrl || req.url).replace(/(\/public\/qr\/)[^/?]+/i, "$1[redacted]"));
+morgan.token("url", (req) => redactQrTokens(req.originalUrl || req.url));
+morgan.token("referrer", (req) => redactQrTokens(req.headers.referer || req.headers.referrer));
 if (env.nodeEnv !== "test") app.use(morgan(env.nodeEnv === "production" ? "combined" : "dev"));
 
 app.get("/health", (_req, res) => {

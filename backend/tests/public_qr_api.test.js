@@ -224,6 +224,7 @@ describeDb("Public QR access (integration)", () => {
     await prisma.company.update({ where: { id: A.company.id }, data: { status: "active" } });
     await prisma.qRCode.update({ where: { id: qrId }, data: { expiresAt: new Date(Date.now() - 1000) } });
     await pub().expect(404);
+    await api("post", `/qr-codes/${qrId}/rotate`, A.admin.jwt).expect(409);
     await prisma.qRCode.update({ where: { id: qrId }, data: { expiresAt: null } });
     await api("put", `/qr-codes/machines/${A.machine.id}/profile`, A.admin.jwt).send({ ...profile, isPublished: false }).expect(200);
     await pub().expect(404);
@@ -245,6 +246,15 @@ describeDb("Public QR access (integration)", () => {
     const logs = await prisma.auditLog.findMany({ where: { companyId: A.company.id, entityType: "qr_code" } });
     expect(logs.length).toBeGreaterThanOrEqual(5);
     expect(JSON.stringify(logs)).not.toContain(token);
+  });
+
+  test("rotation keeps the expiry of a time-limited code", async () => {
+    const expiresAt = new Date(Date.now() + 3600_000).toISOString();
+    const created = await api("post", "/qr-codes", A.admin.jwt).send({ machineId: A.machine.id, expiresAt }).expect(201);
+    const rotated = await api("post", `/qr-codes/${created.body.data.id}/rotate`, A.admin.jwt).expect(201);
+    expect(rotated.body.data.expiresAt).toBe(expiresAt);
+    await pub(tokenOf(rotated)).expect(200);
+    await api("post", `/qr-codes/${rotated.body.data.id}/revoke`, A.admin.jwt).expect(200);
   });
 
   test("repeated failed logins are throttled", async () => {

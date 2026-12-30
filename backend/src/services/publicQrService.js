@@ -133,6 +133,7 @@ const revokeQrCode = async (auth, id, req) => {
 const rotateQrCode = async (auth, id, req) => {
   const qr = await findQr(auth.companyId, id);
   await findMachine(auth.companyId, qr.machineId);
+  if (qr.expiresAt && qr.expiresAt <= new Date()) throw new ApiError(409, "Only an active QR code can be replaced");
   const next = await prisma.$transaction(async (tx) => {
     const { count } = await tx.qRCode.updateMany({
       where: { id: qr.id, status: "active" },
@@ -140,7 +141,8 @@ const rotateQrCode = async (auth, id, req) => {
     });
     if (count === 0) throw new ApiError(409, "Only an active QR code can be replaced");
     await audit(tx, auth, req, "status_change", "qr_code", qr.id, qr.machineId, { status: "revoked", rotated: true });
-    return insertQr(tx, auth, req, qr.machineId, null);
+    // Rotation replaces the token only; a time-limited code stays time-limited.
+    return insertQr(tx, auth, req, qr.machineId, qr.expiresAt);
   });
   return serializeQr(next);
 };

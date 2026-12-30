@@ -20,29 +20,56 @@ const sanitizePng = (buf) => {
   return null;
 };
 
+const isRestart = (marker) => marker >= 0xd0 && marker <= 0xd7;
+
+// Returns the offset of the marker that ends the entropy-coded data, or -1.
+const findScanEnd = (buf, start) => {
+  let pos = buf.indexOf(0xff, start);
+  while (pos !== -1 && pos + 1 < buf.length) {
+    const next = buf[pos + 1];
+    if (next === 0xff) pos += 1;
+    else if (next === 0x00 || isRestart(next)) pos = buf.indexOf(0xff, pos + 2);
+    else return pos;
+  }
+  return -1;
+};
+
 const sanitizeJpeg = (buf) => {
   const parts = [buf.subarray(0, 2)];
   let pos = 2;
-  while (pos + 4 <= buf.length) {
+  let seenScan = false;
+  // Walk every segment, including those between scans, up to the first end-of-image marker.
+  while (pos + 2 <= buf.length) {
     if (buf[pos] !== 0xff) return null;
     const marker = buf[pos + 1];
     if (marker === 0xff) {
       pos += 1;
       continue;
     }
-    if (marker === 0xda) {
-      // Scan data: keep up to the final end-of-image marker, dropping appended data.
-      const eoi = buf.lastIndexOf(Buffer.from([0xff, 0xd9]));
-      if (eoi < pos) return null;
-      parts.push(buf.subarray(pos, eoi + 2));
+    if (marker === 0xd9) {
+      if (!seenScan) return null;
+      parts.push(buf.subarray(pos, pos + 2));
       return Buffer.concat(parts);
     }
+    if (isRestart(marker) && seenScan) {
+      parts.push(buf.subarray(pos, pos + 2));
+      pos += 2;
+      continue;
+    }
+    if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd8)) return null;
+    if (pos + 4 > buf.length) return null;
     const len = buf.readUInt16BE(pos + 2);
     if (len < 2 || pos + 2 + len > buf.length) return null;
-    // Keep APP0 (JFIF) and APP14 (colour transform); drop other APPn and comments.
-    const drop = (marker >= 0xe1 && marker <= 0xef && marker !== 0xee) || marker === 0xfe;
-    if (!drop) parts.push(buf.subarray(pos, pos + 2 + len));
-    pos += 2 + len;
+    let end = pos + 2 + len;
+    if (marker === 0xda) {
+      seenScan = true;
+      end = findScanEnd(buf, end);
+      if (end === -1) return null;
+    }
+    // Keep structural segments, APP0 (JFIF) and APP14 (colour transform); drop other APPn, reserved segments and comments.
+    const keep = marker <= 0xe0 || marker === 0xee;
+    if (keep) parts.push(buf.subarray(pos, end));
+    pos = end;
   }
   return null;
 };

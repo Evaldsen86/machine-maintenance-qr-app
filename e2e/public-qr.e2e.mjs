@@ -173,6 +173,7 @@ try {
       assert.ok(!text.includes('INTERN-NOTE') && !text.includes(`SN-${suffix}`));
       assert.equal(await page.locator('a, nav, button, [role=tab]').count(), 0);
       assert.ok(requests.every((r) => r.url().startsWith(`${API}/public/qr/`) && !r.headers().authorization));
+      for (const r of requests) assert.equal((await r.allHeaders()).referer, undefined);
       await noOverflow(page);
       await page.goto(APP + publicPath.slice(0, -1) + (publicPath.endsWith('A') ? 'B' : 'A'));
       await page.getByText('QR-koden er ugyldig').waitFor();
@@ -208,7 +209,9 @@ try {
       await login(page, APP, TECH);
       await page.getByRole('heading', { name: 'Maskiner' }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Ny maskine' }).count(), 0);
+      const validated = page.waitForRequest(`${API}/qr-codes/validate`);
       await page.goto(APP + publicPath);
+      assert.equal((await (await validated).allHeaders()).referer, undefined);
       await page.waitForURL(machineUrl);
       await page.getByText('Mine tidsregistreringer').waitFor();
       assert.equal(await page.getByText('Offentlige oplysninger').count(), 0);

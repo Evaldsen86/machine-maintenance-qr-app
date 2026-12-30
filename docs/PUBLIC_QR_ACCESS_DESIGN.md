@@ -95,10 +95,10 @@ No roles were added. `backend/src/utils/accessControl.js` derives capabilities f
 
 ## 8. Security measures
 
-- **Tokens:** 256 random bits, base64url. Stored retrievably so admins can reprint labels; only managers can read them. Redacted from backend logs.
-- **Revocation:** revoke, rotate, optional expiry, company switch, per-machine unpublish. Deleting a machine revokes its codes.
+- **Tokens:** 256 random bits, base64url. Stored retrievably so admins can reprint labels; only managers can read them. Redacted from backend logs, including the `Referer` header, and API requests from the frontend send no `Referer`.
+- **Revocation:** revoke, rotate (keeps any expiry and refuses expired codes), optional expiry, company switch, per-machine unpublish. Deleting a machine revokes its codes.
 - **Tenant checks:** the code, machine and profile must share a `companyId`.
-- **Images:** JPEG and PNG only, detected by content; EXIF and text metadata removed; served with `nosniff` and a sandbox CSP.
+- **Images:** JPEG and PNG only, detected by content; EXIF and text metadata removed, including between JPEG scans; served with `nosniff` and a sandbox CSP.
 - **Responses:** `Cache-Control: no-store`, `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`. Errors on the public surface never include details. The service worker bypasses API and `/q/` requests.
 - **Limits:** 120 public requests per minute per IP; 10 failed logins per account and IP in 15 minutes. In memory, per process.
 - **Privacy:** anonymous visitors' IP addresses are not stored.
@@ -125,7 +125,7 @@ Files: `src/pages/PublicQr.tsx`, `ServerMachines.tsx`, `ServerMachineDetail.tsx`
 ## 10. Remaining work
 
 - Owner rotates the exposed password.
-- P0-5: verify Docker, serve `/q/*` through Nginx and redact tokens there.
+- P0-5: verify Docker, serve `/q/*` through Nginx and redact tokens there in both the request path and the `Referer` header.
 - P1-1: session refresh and revocation; today a session ends after 15 minutes.
 - P1-2: role assignment UI.
 - P1-4: editing machines, batch QR printing and full equipment data in API mode.
