@@ -21,6 +21,7 @@ import { formatDate, parseDanishDateString, getFormattedDate, parseISODateString
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
+import { isApiConfigured } from '@/lib/apiClient';
 import { toast } from '@/components/ui/use-toast';
 import { format } from 'date-fns';
 import { Calendar } from "@/components/ui/calendar";
@@ -34,7 +35,7 @@ interface MachineOverviewProps {
 
 const MachineOverview: React.FC<MachineOverviewProps> = ({ machine, onUpdateMachine }) => {
   const { hasPermission } = useAuth();
-  const canEditServiceInfo = hasPermission('mechanic') || hasPermission('admin');
+  const canEditServiceInfo = !isApiConfigured() && (hasPermission('mechanic') || hasPermission('admin'));
   
   const [isEditingOdometer, setIsEditingOdometer] = useState(false);
   const [odometerValue, setOdometerValue] = useState<string>('');

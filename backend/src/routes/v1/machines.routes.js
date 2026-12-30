@@ -79,8 +79,16 @@ router.get(
     let machine = await loadMachine(req, req.params.id);
     if (!machine) throw new ApiError(404, "Machine not found");
     if (!serializeMachine(machine).publicUrl && capabilitiesFor(req.auth).managePublicQr) {
-      await publicQrService.createQrCode(req.auth, { machineId: machine.id }, req);
-      machine = await loadMachine(req, req.params.id);
+      const previousQr = await prisma.qRCode.findFirst({
+        where: withTenantScope({ machineId: machine.id }, req),
+        select: { id: true },
+      });
+      // Issue a code only when this machine has never had one. A revoked or
+      // expired code stays inactive until an administrator creates a replacement.
+      if (!previousQr) {
+        await publicQrService.createQrCode(req.auth, { machineId: machine.id }, req);
+        machine = await loadMachine(req, req.params.id);
+      }
     }
     res.json({ success: true, data: serializeMachine(machine) });
   })

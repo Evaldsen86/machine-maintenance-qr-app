@@ -78,6 +78,7 @@ export const useMachines = () => {
   }, [apiMode, authLoading, isAuthenticated]);
 
   const updateMachine = useCallback((machineId: string, updates: Partial<Machine>) => {
+    if (apiMode && !persistableMachinePatch(updates)) return;
     setMachines(prevMachines => {
       const updatedMachines = prevMachines.map(machine => 
         machine.id === machineId ? { ...machine, ...updates } : machine
@@ -105,6 +106,7 @@ export const useMachines = () => {
   }, [apiMode, machines, reloadFromApi, saveMachines]);
 
   const updateTask = useCallback((machineId: string, taskId: string, taskUpdates: any) => {
+    if (apiMode) return;
     setMachines(prevMachines => {
       const updatedMachines = prevMachines.map(machine => {
         if (machine.id === machineId) {
@@ -120,9 +122,10 @@ export const useMachines = () => {
       saveMachines(updatedMachines);
       return updatedMachines;
     });
-  }, [saveMachines]);
+  }, [apiMode, saveMachines]);
 
   const addTask = useCallback((machineId: string, task: Task) => {
+    if (apiMode) return;
     setMachines(prevMachines => {
       const updatedMachines = prevMachines.map(machine => {
         if (machine.id === machineId) {
@@ -136,7 +139,7 @@ export const useMachines = () => {
       saveMachines(updatedMachines);
       return updatedMachines;
     });
-  }, [saveMachines]);
+  }, [apiMode, saveMachines]);
 
   const addMachine = useCallback(async (newMachine: Machine) => {
     if (!apiMode) {

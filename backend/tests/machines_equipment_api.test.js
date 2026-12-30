@@ -173,4 +173,58 @@ describeDb("Machines and equipment API (integration)", () => {
     expect(still.body.data.name).toBe("Isoleret");
     expect(still.body.data.equipment[0].model).toBe("Secret model");
   });
+
+  test("GET issues a QR code only when the machine has never had one", async () => {
+    const machine = await prisma.machine.create({
+      data: {
+        companyId: A.company.id,
+        name: "Uden kode",
+        model: "M",
+        serialNumber: `NOQR-${Date.now()}`,
+      },
+    });
+
+    const first = await api("get", `/machines/${machine.id}`, A.admin.jwt).expect(200);
+    expect(first.body.data.publicUrl).toMatch(/\/q\/[A-Za-z0-9_-]{43}$/);
+    const issued = await prisma.qRCode.count({ where: { machineId: machine.id } });
+    expect(issued).toBe(1);
+
+    const again = await api("get", `/machines/${machine.id}`, A.admin.jwt).expect(200);
+    expect(again.body.data.publicUrl).toBe(first.body.data.publicUrl);
+    expect(await prisma.qRCode.count({ where: { machineId: machine.id } })).toBe(1);
+  });
+
+  test("GET does not replace a revoked or expired QR code", async () => {
+    const created = await api("post", "/machines", A.admin.jwt)
+      .send({ name: "Spærret kode", model: "M", serialNumber: `REV-${Date.now()}` })
+      .expect(201);
+    const machineId = created.body.data.id;
+    const originalUrl = created.body.data.publicUrl;
+    const codes = await api("get", `/qr-codes?machineId=${machineId}`, A.admin.jwt).expect(200);
+    const active = codes.body.data.find((row) => row.status === "active");
+    await api("post", `/qr-codes/${active.id}/revoke`, A.admin.jwt).expect(200);
+
+    const afterRevoke = await api("get", `/machines/${machineId}`, A.admin.jwt).expect(200);
+    expect(afterRevoke.body.data.publicUrl).toBeNull();
+    expect(await prisma.qRCode.count({ where: { machineId } })).toBe(1);
+    const revokedToken = originalUrl.split("/q/")[1];
+    await request(app).get(`/api/v1/public/qr/${revokedToken}`).expect(404);
+
+    const replacement = await api("post", "/qr-codes", A.admin.jwt).send({ machineId }).expect(201);
+    expect(replacement.body.data.publicUrl).toMatch(/\/q\/[A-Za-z0-9_-]{43}$/);
+    expect(replacement.body.data.publicUrl).not.toBe(originalUrl);
+
+    const timed = await api("post", "/machines", A.admin.jwt)
+      .send({ name: "Udløbet kode", model: "M", serialNumber: `EXP-${Date.now()}` })
+      .expect(201);
+    const timedId = timed.body.data.id;
+    await prisma.qRCode.updateMany({
+      where: { machineId: timedId },
+      data: { expiresAt: new Date(Date.now() - 60_000) },
+    });
+
+    const afterExpiry = await api("get", `/machines/${timedId}`, A.admin.jwt).expect(200);
+    expect(afterExpiry.body.data.publicUrl).toBeNull();
+    expect(await prisma.qRCode.count({ where: { machineId: timedId } })).toBe(1);
+  });
 });
