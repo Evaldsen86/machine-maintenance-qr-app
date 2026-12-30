@@ -38,18 +38,35 @@ export type ApiTimeEntryRow = {
   }>;
 };
 
-/** Map legacy API `status` to prototype UI status (active / completed / approved / rejected). */
+/** Map legacy API fields to prototype UI status (active / completed / approved / rejected). */
 export const mapLegacyApiStatusToUi = (
   status: string | undefined,
-  endTime?: string | null
+  endTime?: string | null,
+  approvalStatus?: string | null
 ): TimeEntry['status'] => {
-  if (status === 'approved' || status === 'rejected') return status;
-  if (status === 'submitted') return 'completed';
-  if (status === 'active') return endTime ? 'completed' : 'active';
-  if (status === 'draft' || status === 'correction_requested') return endTime ? 'completed' : 'active';
+  const hasEnd = Boolean(endTime);
+  const approval = approvalStatus || undefined;
+
+  if (approval === 'approved' || status === 'approved') return 'approved';
+  if (approval === 'rejected' || status === 'rejected') return 'rejected';
+  if (approval === 'submitted' || status === 'submitted') return 'completed';
+  if (approval === 'running' && !hasEnd) return 'active';
+  // Stopped timer: legacy `active` + end time, or approval `draft` — same label as overview ("Afventer godkendelse").
+  if (hasEnd && (approval === 'draft' || approval === 'correction_requested' || status === 'active')) {
+    return 'completed';
+  }
+  if (status === 'active') return hasEnd ? 'completed' : 'active';
+  if (status === 'draft' || status === 'correction_requested') return hasEnd ? 'completed' : 'active';
   if (status === 'archived') return 'approved';
   return 'completed';
 };
+
+/** Shared Danish status label for API rows and mapped UI entries. */
+export const getTimeEntryDisplayStatusLabel = (row: {
+  status?: string;
+  endTime?: string | null;
+  approvalStatus?: string | null;
+}): string => getStatusLabel(mapLegacyApiStatusToUi(row.status, row.endTime, row.approvalStatus));
 
 export const mapApiTimeEntryToUi = (
   row: ApiTimeEntryRow,
@@ -80,7 +97,7 @@ export const mapApiTimeEntryToUi = (
     duration: row.durationMinutes ?? undefined,
     description: row.description || '',
     notes: row.technicianNotes || undefined,
-    status: mapLegacyApiStatusToUi(row.status, row.endTime),
+    status: mapLegacyApiStatusToUi(row.status, row.endTime, row.approvalStatus),
     equipmentType: (row.equipmentType as EquipmentType) || 'truck',
     partsUsed,
     archived: Boolean(row.archivedAt) || row.status === 'archived',
@@ -94,10 +111,8 @@ export const mapApiTimeEntryToUi = (
 export const getApiTimeEntryHistoryStatusLabel = (row: {
   status?: string;
   endTime?: string | null;
-}): string => {
-  const ui = mapLegacyApiStatusToUi(row.status, row.endTime);
-  return getStatusLabel(ui);
-};
+  approvalStatus?: string | null;
+}): string => getTimeEntryDisplayStatusLabel(row);
 
 export const fetchOverviewTimeEntries = async (): Promise<TimeEntryWithMachine[]> => {
   const rows = await api<ApiTimeEntryRow[]>('/time-entries');
