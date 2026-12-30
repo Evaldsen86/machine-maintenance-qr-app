@@ -1326,6 +1326,8 @@ model FinancialAdjustment {
   originalMinutes            Int       @map("original_minutes")
   correctedMinutes           Int       @map("corrected_minutes")
   minutesDelta               Int       @map("minutes_delta")
+  billingOriginalMinutes     Int?      @map("billing_original_minutes")
+  billingMinutesDelta        Int?      @map("billing_minutes_delta")
   originalHourlyRate         Decimal?  @map("original_hourly_rate") @db.Decimal(12, 2)
   correctedHourlyRate        Decimal?  @map("corrected_hourly_rate") @db.Decimal(12, 2)
   amountDelta                Decimal   @map("amount_delta") @db.Decimal(14, 2)

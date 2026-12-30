@@ -63,6 +63,8 @@ type AdjustmentRow = {
   originalMinutes: number;
   correctedMinutes: number;
   minutesDelta: number;
+  billingOriginalMinutes?: number | null;
+  billingMinutesDelta?: number | null;
   reason: string;
   actorUserId: string;
   actorName?: string | null;
@@ -86,6 +88,7 @@ const Invoices: React.FC = () => {
   const [adjustments, setAdjustments] = useState<AdjustmentRow[]>([]);
   const [billingAdjustMinutes, setBillingAdjustMinutes] = useState('');
   const [billingAdjustReason, setBillingAdjustReason] = useState('');
+  const [billingAdjustTimeEntryId, setBillingAdjustTimeEntryId] = useState('');
 
   const filteredInvoices = useMemo(() => {
     let result = invoices;
@@ -118,6 +121,10 @@ const Invoices: React.FC = () => {
 
   const openView = (inv: Invoice) => {
     setSelectedInvoice(inv);
+    const timeLines = inv.items.filter((item) => item.timeEntryId);
+    setBillingAdjustTimeEntryId(timeLines.length === 1 ? timeLines[0].timeEntryId || '' : '');
+    setBillingAdjustMinutes('');
+    setBillingAdjustReason('');
     setShowViewDialog(true);
   };
 
@@ -289,7 +296,7 @@ const Invoices: React.FC = () => {
                 <div key={row.id} className="rounded-lg border p-3 text-sm space-y-1">
                   <div className="font-medium">Original tid: {row.timeEntryId}</div>
                   {row.invoiceNumber && <div>Faktura: {row.invoiceNumber}</div>}
-                  <div>Original {row.originalMinutes} min · justeret {row.correctedMinutes} min · difference {row.minutesDelta} min</div>
+                  <div>Original {row.billingOriginalMinutes ?? row.originalMinutes} min · justeret {row.correctedMinutes} min · difference {row.billingMinutesDelta ?? row.minutesDelta} min</div>
                   <div>Begrundelse: {row.reason}</div>
                   <div>Aktør: {row.actorName || row.actorUserId}</div>
                 </div>
@@ -484,6 +491,20 @@ const Invoices: React.FC = () => {
                   <p className="text-sm text-muted-foreground">
                     Fakturaen og de fakturerede linjer ændres ikke. Rettelsen gemmes som en særskilt justering.
                   </p>
+                  <label className="text-sm font-medium" htmlFor="billing-adjust-line">Tidslinje der rettes</label>
+                  <select
+                    id="billing-adjust-line"
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    value={billingAdjustTimeEntryId}
+                    onChange={(e) => setBillingAdjustTimeEntryId(e.target.value)}
+                  >
+                    <option value="">Vælg tidslinje</option>
+                    {selectedInvoice.items.filter((item) => item.timeEntryId).map((item) => (
+                      <option key={item.id} value={item.timeEntryId}>
+                        {item.description} · {item.timeEntryId}
+                      </option>
+                    ))}
+                  </select>
                   <Input
                     value={billingAdjustMinutes}
                     onChange={(e) => setBillingAdjustMinutes(e.target.value)}
@@ -498,9 +519,9 @@ const Invoices: React.FC = () => {
                     variant="outline"
                     className="w-full"
                     onClick={async () => {
-                      const timeEntryId = selectedInvoice.items.find((item) => item.timeEntryId)?.timeEntryId;
+                      const timeEntryId = billingAdjustTimeEntryId;
                       if (!timeEntryId) {
-                        toast({ variant: 'destructive', title: 'Fakturaen har ingen tidsregistrering at justere' });
+                        toast({ variant: 'destructive', title: 'Vælg den tidslinje der skal rettes' });
                         return;
                       }
                       if (!billingAdjustReason.trim()) {

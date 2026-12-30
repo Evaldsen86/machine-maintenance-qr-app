@@ -72,6 +72,8 @@ const serializeAdjustment = (row, auth) => {
     originalMinutes: row.originalMinutes,
     correctedMinutes: row.correctedMinutes,
     minutesDelta: row.minutesDelta,
+    billingOriginalMinutes: row.billingOriginalMinutes,
+    billingMinutesDelta: row.billingMinutesDelta,
     reason: row.reason,
     actorUserId: row.actorUserId,
     actorName: row.actor?.fullName || null,
@@ -162,6 +164,7 @@ const listPayrollAdjustmentCandidates = async (auth) => {
       domain: { in: ["payroll", "both"] },
       status: "recorded",
       resultPayrollExportLineId: null,
+      payrollLines: { none: { releasedAt: null } },
     },
     include: ADJUSTMENT_INCLUDE,
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -169,6 +172,49 @@ const listPayrollAdjustmentCandidates = async (auth) => {
   return rows
     .filter((row) => row.minutesDelta !== 0 || Number(row.amountDelta) !== 0)
     .map((row) => serializeAdjustment(row, auth));
+};
+
+const priorAdjustments = async (tx, companyId, timeEntryId, domains, link) =>
+  tx.financialAdjustment.findMany({
+    where: {
+      companyId,
+      timeEntryId,
+      domain: { in: domains },
+      ...link,
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+
+const reduceUnallocatedBilling = async (tx, companyId, timeEntryId, minutesToRemove) => {
+  let left = minutesToRemove;
+  const items = await tx.billableItem.findMany({
+    where: { companyId, timeEntryId, adjustmentId: { not: null }, voidedAt: null },
+    include: { allocations: { where: { releasedAt: null } } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+  for (const item of items) {
+    if (left <= 0) break;
+    const allocated = (item.allocations || []).reduce((sum, row) => sum + Number(row.quantity || 0), 0);
+    const free = Number(item.quantity) - allocated;
+    if (free <= 0) continue;
+    const take = Math.min(free, left);
+    const nextQuantity = Number(item.quantity) - take;
+    if (nextQuantity <= 0 && allocated === 0) {
+      await tx.billableItem.update({
+        where: { id: item.id },
+        data: { voidedAt: new Date() },
+      });
+    } else {
+      await tx.billableItem.update({
+        where: { id: item.id },
+        data: {
+          quantity: nextQuantity,
+          amount: timeAmount(nextQuantity, item.unitPrice),
+        },
+      });
+    }
+    left -= take;
+  }
 };
 
 const createAdjustment = async (auth, body, req) => {
@@ -209,13 +255,28 @@ const createAdjustment = async (auth, body, req) => {
     }
 
     const billedMinutes = billed?.invoiceLine ? Number(billed.invoiceLine.quantity) : null;
-    const originalMinutes =
-      domain === "billing"
-        ? billedMinutes
-        : exportedLine
-          ? exportedLine.minutes
-          : approvedMinutesFromEntry(entry);
+    const payrollBaseMinutes = exportedLine ? exportedLine.minutes : approvedMinutesFromEntry(entry);
+    const priorPayroll =
+      domain === "billing" || !exportedLine
+        ? []
+        : await priorAdjustments(tx, auth.companyId, entry.id, ["payroll", "both"], {
+            payrollExportLineId: exportedLine.id,
+          });
+    const priorBilling =
+      domain === "payroll" || !billed?.invoiceLine
+        ? []
+        : await priorAdjustments(tx, auth.companyId, entry.id, ["billing", "both"], {
+            invoiceLineId: billed.invoiceLine.id,
+          });
+    const lastPayroll = priorPayroll[priorPayroll.length - 1] || null;
+    const lastBilling = priorBilling[priorBilling.length - 1] || null;
+    const payrollBaselineMinutes = lastPayroll ? lastPayroll.correctedMinutes : payrollBaseMinutes;
+    const billingBaselineMinutes = lastBilling ? lastBilling.correctedMinutes : billedMinutes;
+    const originalMinutes = domain === "billing" ? billingBaselineMinutes : payrollBaselineMinutes;
     if (originalMinutes == null || !Number.isFinite(Number(originalMinutes))) {
+      throw new ApiError(409, "Original minutes are missing");
+    }
+    if ((domain === "billing" || domain === "both") && (billingBaselineMinutes == null || !Number.isFinite(Number(billingBaselineMinutes)))) {
       throw new ApiError(409, "Original minutes are missing");
     }
 
@@ -225,7 +286,7 @@ const createAdjustment = async (auth, body, req) => {
       throw new ApiError(400, "Corrected minutes are invalid");
     }
 
-    const originalPayrollRate = exportedLine ? exportedLine.hourlyRate : entry.hourlyRateInternal;
+    const originalPayrollRate = lastPayroll?.correctedHourlyRate ?? (exportedLine ? exportedLine.hourlyRate : entry.hourlyRateInternal);
     const originalBillingRate = billed?.invoiceLine?.unitPrice ?? entry.hourlyRateCustomer;
     const correctedHourlyRate =
       body.correctedHourlyRate != null
@@ -234,21 +295,28 @@ const createAdjustment = async (auth, body, req) => {
           ? originalBillingRate
           : originalPayrollRate;
 
-    const minutesDelta = correctedMinutes - originalMinutes;
+    const payrollMinutesDelta = correctedMinutes - Number(payrollBaselineMinutes || 0);
+    const billingMinutesDelta =
+      billingBaselineMinutes == null ? null : correctedMinutes - Number(billingBaselineMinutes);
+    const minutesDelta = domain === "billing" ? billingMinutesDelta : payrollMinutesDelta;
+    const payrollBaselineAmount =
+      originalPayrollRate == null
+        ? 0
+        : priorPayroll.length === 0 && exportedLine
+          ? Number(exportedLine.lineAmount)
+          : lineAmountFromSnapshot(payrollBaselineMinutes, originalPayrollRate) || 0;
     const payrollAmount =
       originalPayrollRate == null
         ? 0
-        : money(
-            (lineAmountFromSnapshot(correctedMinutes, correctedHourlyRate ?? originalPayrollRate) || 0) -
-              (exportedLine ? Number(exportedLine.lineAmount) : lineAmountFromSnapshot(originalMinutes, originalPayrollRate) || 0)
-          );
+        : money((lineAmountFromSnapshot(correctedMinutes, correctedHourlyRate ?? originalPayrollRate) || 0) - payrollBaselineAmount);
     const billingAmount =
-      originalBillingRate == null
+      originalBillingRate == null || billingBaselineMinutes == null
         ? 0
-        : money(timeAmount(correctedMinutes, originalBillingRate) - timeAmount(originalMinutes, originalBillingRate));
+        : money(timeAmount(correctedMinutes, originalBillingRate) - timeAmount(billingBaselineMinutes, originalBillingRate));
 
-    const payrollChanged = minutesDelta !== 0 || Number(correctedHourlyRate ?? originalPayrollRate) !== Number(originalPayrollRate);
-    const billingChanged = minutesDelta !== 0;
+    const payrollChanged =
+      payrollMinutesDelta !== 0 || Number(correctedHourlyRate ?? originalPayrollRate ?? 0) !== Number(originalPayrollRate ?? 0);
+    const billingChanged = billingMinutesDelta !== 0;
     if (domain === "payroll" && !payrollChanged) throw new ApiError(409, "The correction does not change exported payroll");
     if (domain === "billing" && !billingChanged) throw new ApiError(409, "The correction does not change billed minutes");
     if (domain === "both" && !payrollChanged && !billingChanged) {
@@ -268,6 +336,8 @@ const createAdjustment = async (auth, body, req) => {
         originalMinutes,
         correctedMinutes,
         minutesDelta,
+        billingOriginalMinutes: domain === "payroll" ? null : billingBaselineMinutes,
+        billingMinutesDelta: domain === "payroll" ? null : billingMinutesDelta,
         originalHourlyRate: domain === "billing" ? originalBillingRate : originalPayrollRate,
         correctedHourlyRate: correctedHourlyRate == null ? null : correctedHourlyRate,
         amountDelta: domain === "billing" ? billingAmount : payrollAmount,
@@ -286,8 +356,12 @@ const createAdjustment = async (auth, body, req) => {
       });
     }
 
-    if ((domain === "billing" || domain === "both") && minutesDelta > 0 && billed?.item) {
-      const quantity = minutesDelta;
+    if ((domain === "billing" || domain === "both") && billingMinutesDelta < 0) {
+      await reduceUnallocatedBilling(tx, auth.companyId, entry.id, Math.abs(billingMinutesDelta));
+    }
+
+    if ((domain === "billing" || domain === "both") && billingMinutesDelta > 0 && billed?.item) {
+      const quantity = billingMinutesDelta;
       const unitPrice = money(originalBillingRate || billed.item.unitPrice);
       const item = await tx.billableItem.create({
         data: {
