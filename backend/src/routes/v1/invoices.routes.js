@@ -31,7 +31,7 @@ const fromSaleBodySchema = createDraftBodySchema.omit({ billableItemIds: true })
 billing.get(
   "/uninvoiced",
   asyncHandler(async (req, res) => {
-    const data = await invoiceService.listUninvoiced(req.auth);
+    const data = await invoiceService.listUninvoiced(req.auth, req);
     res.json({ success: true, data });
   })
 );
@@ -40,7 +40,7 @@ billing.get(
   "/sources/:sourceType/:sourceId",
   validate({ params: sourceTraceParamSchema }),
   asyncHandler(async (req, res) => {
-    const data = await invoiceService.getSourceInvoices(req.auth, req.params.sourceType, req.params.sourceId);
+    const data = await invoiceService.getSourceInvoices(req.auth, req.params.sourceType, req.params.sourceId, req);
     res.json({ success: true, data });
   })
 );
@@ -48,7 +48,7 @@ billing.get(
 invoices.get(
   "/",
   asyncHandler(async (req, res) => {
-    const data = await invoiceService.listInvoices(req.auth);
+    const data = await invoiceService.listInvoices(req.auth, req);
     res.json({ success: true, data });
   })
 );
@@ -77,7 +77,7 @@ invoices.get(
   "/:id",
   validate({ params: uuidParamSchema }),
   asyncHandler(async (req, res) => {
-    const data = await invoiceService.getInvoice(req.auth, req.params.id);
+    const data = await invoiceService.getInvoice(req.auth, req.params.id, req);
     res.json({ success: true, data });
   })
 );

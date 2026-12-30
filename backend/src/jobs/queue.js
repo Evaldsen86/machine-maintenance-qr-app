@@ -118,6 +118,14 @@ const claimJob = async ({ workerId, leaseMs = 60000, perCompanyLimit = 2, now = 
         data: { status: "running", attempts: { increment: 1 }, lockedBy: `${workerId}:${crypto.randomUUID()}`, lockedUntil: new Date(now.getTime() + leaseMs) },
       });
       await tx.jobAttempt.create({ data: { companyId, jobId: job.id, attempt: job.attempts, workerId, startedAt: now } });
+      await recordAuditLog({
+        tx,
+        companyId,
+        action: "status_change",
+        entityType: "job",
+        entityId: job.id,
+        details: { type: job.type, status: "running", attempts: job.attempts },
+      });
       return job;
     }
     return null;
@@ -213,8 +221,17 @@ const releaseJob = (job, now = new Date()) =>
       where: leaseWhere(job),
       data: { status: "queued", attempts: { decrement: 1 }, lockedBy: null, lockedUntil: null, runAt: now },
     });
-    if (count) await closeAttempt(tx, job, "released", now);
-    return count === 1;
+    if (!count) return false;
+    await closeAttempt(tx, job, "released", now);
+    await recordAuditLog({
+      tx,
+      companyId: job.companyId,
+      action: "status_change",
+      entityType: "job",
+      entityId: job.id,
+      details: { type: job.type, status: "queued", reason: "released" },
+    });
+    return true;
   });
 
 module.exports = { ACTIVE, PermanentJobError, LeaseLostError, errorText, enqueueJob, fireDueSchedules, claimJob, extendLease, assertLease, completeJob, failJob, recoverExpiredJobs, releaseJob };

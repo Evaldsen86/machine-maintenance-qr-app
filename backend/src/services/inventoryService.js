@@ -645,6 +645,15 @@ const applyTimeEntryPartDelta = async (tx, auth, timeEntryId, beforeParts, after
       sourceType: "time_entry",
       sourceId: timeEntryId,
     });
+    await recordAuditLog({
+      tx,
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: "update",
+      entityType: "inventory_part",
+      entityId: partId,
+      details: { timeEntryId, quantityDelta: -delta },
+    });
   }
 };
 

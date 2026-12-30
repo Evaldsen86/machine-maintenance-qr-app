@@ -269,7 +269,7 @@ const findCustomerByName = async (tx, companyId, name) => {
   });
 };
 
-const ensureCustomer = async (tx, companyId, { customerId, customerName }) => {
+const ensureCustomer = async (tx, companyId, { customerId, customerName }, auth, req) => {
   if (customerId) {
     const customer = await tx.customer.findFirst({ where: { id: customerId, companyId, deletedAt: null } });
     if (!customer) throw new ApiError(404, "Customer not found");
@@ -278,9 +278,20 @@ const ensureCustomer = async (tx, companyId, { customerId, customerName }) => {
   if (customerName) {
     const existing = await findCustomerByName(tx, companyId, customerName);
     if (existing) return existing;
-    return tx.customer.create({
+    const created = await tx.customer.create({
       data: { companyId, name: String(customerName).trim(), status: "active" },
     });
+    await recordAuditLog({
+      tx,
+      companyId,
+      actorUserId: auth?.userId || null,
+      action: "create",
+      entityType: "customer",
+      entityId: created.id,
+      details: { source: "invoice" },
+      ...auditCtx(req),
+    });
+    return created;
   }
   return null;
 };
@@ -371,13 +382,66 @@ const voidUnallocatedTimeItem = async (tx, companyId, timeEntryId) => {
   const existing = await tx.billableItem.findFirst({
     where: { companyId, timeEntryId, voidedAt: null },
   });
-  if (!existing) return;
+  if (!existing) return null;
   const allocationState = await draftOnlyAllocations(tx, existing.id);
-  if (allocationState.allocations.length) return;
-  await tx.billableItem.update({
+  if (allocationState.allocations.length) return null;
+  return tx.billableItem.update({
     where: { id: existing.id },
     data: { voidedAt: new Date() },
   });
+};
+
+const billableChanged = (before, after) =>
+  Boolean(before && after) &&
+  (qty(before.quantity) !== qty(after.quantity) ||
+    money(before.unitPrice) !== money(after.unitPrice) ||
+    money(before.amount) !== money(after.amount) ||
+    String(before.description || "") !== String(after.description || "") ||
+    (before.unitCost == null ? null : money(before.unitCost)) !== (after.unitCost == null ? null : money(after.unitCost)) ||
+    String(before.customerId || "") !== String(after.customerId || "") ||
+    Boolean(before.voidedAt) !== Boolean(after.voidedAt));
+
+const auditBillableWrite = async (tx, auth, req, before, after) => {
+  if (!after) return after;
+  if (!before) {
+    await recordAuditLog({
+      tx,
+      companyId: after.companyId,
+      actorUserId: auth?.userId || null,
+      action: "create",
+      entityType: "billable_item",
+      entityId: after.id,
+      details: { sourceType: after.sourceType },
+      ...auditCtx(req),
+    });
+    return after;
+  }
+  if (after.voidedAt && !before.voidedAt) {
+    await recordAuditLog({
+      tx,
+      companyId: after.companyId,
+      actorUserId: auth?.userId || null,
+      action: "update",
+      entityType: "billable_item",
+      entityId: after.id,
+      details: { voided: true },
+      ...auditCtx(req),
+    });
+    return after;
+  }
+  if (billableChanged(before, after)) {
+    await recordAuditLog({
+      tx,
+      companyId: after.companyId,
+      actorUserId: auth?.userId || null,
+      action: "update",
+      entityType: "billable_item",
+      entityId: after.id,
+      details: { sourceType: after.sourceType },
+      ...auditCtx(req),
+    });
+  }
+  return after;
 };
 
 const upsertBillableItem = async (tx, data) => {
@@ -389,13 +453,18 @@ const upsertBillableItem = async (tx, data) => {
   } else if (data.stockMovementId) where.stockMovementId = data.stockMovementId;
   else if (data.timeEntryPartId) where.timeEntryPartId = data.timeEntryPartId;
   const existing = await tx.billableItem.findFirst({ where });
-  if (existing) return refreshUnallocatedItem(tx, existing, data);
+  if (existing) {
+    const updated = await refreshUnallocatedItem(tx, existing, data);
+    return { before: existing, item: updated };
+  }
   try {
-    return await tx.billableItem.create({ data });
+    const created = await tx.billableItem.create({ data });
+    return { before: null, item: created };
   } catch (err) {
     if (err && err.code === "P2002") {
       const raced = await tx.billableItem.findFirst({ where });
-      return raced ? refreshUnallocatedItem(tx, raced, data) : raced;
+      const updated = raced ? await refreshUnallocatedItem(tx, raced, data) : raced;
+      return { before: raced, item: updated };
     }
     throw err;
   }
@@ -463,7 +532,13 @@ const resolveEntryCustomer = async (tx, entry) => {
   return null;
 };
 
-const syncCompanyBillableItems = async (companyId, client = prisma) => {
+const syncCompanyBillableItems = async (companyId, auth = null, req = null) => {
+  return prisma.$transaction(async (client) => {
+  const auditUpsert = async (data) => {
+    const result = await upsertBillableItem(client, data);
+    await auditBillableWrite(client, auth, req, result.before, result.item);
+    return result.item;
+  };
   const approved = await client.timeEntry.findMany({
     where: {
       companyId,
@@ -484,7 +559,7 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
     if (!(await workOrderBillable(client, companyId, entry.workOrderId))) continue;
 
     if (!timeSourceClosed(entry) && Number(entry.billableMinutes || 0) > 0 && entry.hourlyRateCustomer != null) {
-      await upsertBillableItem(client, {
+      await auditUpsert({
         companyId,
         sourceType: "time",
         timeEntryId: entry.id,
@@ -502,13 +577,14 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
         description: entry.description || "Tidsregistrering",
       });
     } else if (!timeSourceClosed(entry)) {
-      await voidUnallocatedTimeItem(client, companyId, entry.id);
+      const voided = await voidUnallocatedTimeItem(client, companyId, entry.id);
+      if (voided) await auditBillableWrite(client, auth, req, { ...voided, voidedAt: null }, voided);
     }
 
     const inventoryGroups = new Map();
     for (const part of entry.parts || []) {
       if (!part.inventoryPartId) {
-        await upsertBillableItem(client, {
+        await auditUpsert({
           companyId,
           sourceType: "material",
           timeEntryPartId: part.id,
@@ -551,7 +627,7 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
       const description = parts.map((part) => part.name).filter(Boolean).join(", ") || parts[0].name;
       if (!lots.length) {
         for (const part of parts) {
-          await upsertBillableItem(client, {
+          await auditUpsert({
             companyId,
             sourceType: "material",
             timeEntryPartId: part.id,
@@ -575,7 +651,7 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
       const liveMovementIds = new Set(lots.map((lot) => lot.movement.id));
       for (const lot of lots) {
         const quantity = qty(lot.remaining);
-        await upsertBillableItem(client, {
+        await auditUpsert({
           companyId,
           sourceType: "material",
           timeEntryPartId: null,
@@ -608,7 +684,8 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
       });
       for (const item of stale) {
         if (!liveMovementIds.has(item.stockMovementId) && item.allocations.length === 0) {
-          await client.billableItem.update({ where: { id: item.id }, data: { voidedAt: new Date() } });
+          const voided = await client.billableItem.update({ where: { id: item.id }, data: { voidedAt: new Date() } });
+          await auditBillableWrite(client, auth, req, item, voided);
         }
       }
     }
@@ -628,6 +705,7 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
     // Direct sales without a stored customer are listed from the sale row.
     // The billable item is created when a draft names the customer.
   }
+  }, { timeout: 20000 });
 };
 
 const attachSaleBillableItem = async (tx, { companyId, saleLine, movement, customerId }) => {
@@ -635,7 +713,7 @@ const attachSaleBillableItem = async (tx, { companyId, saleLine, movement, custo
   if (qty(saleLine.quantity) !== qty(Math.abs(Number(movement.quantityDelta || 0)))) {
     throw new ApiError(409, "Sale quantity does not match the linked stock movement");
   }
-  return upsertBillableItem(tx, {
+  const result = await upsertBillableItem(tx, {
     companyId,
     sourceType: "material",
     stockMovementId: movement.id,
@@ -649,6 +727,7 @@ const attachSaleBillableItem = async (tx, { companyId, saleLine, movement, custo
     approvedAt: saleLine.occurredAt,
     description: `${saleLine.partName} (${saleLine.partNumber})`,
   });
+  return result.item;
 };
 
 const refreshTimeEntryBillingStatus = async (tx, companyId, timeEntryId) => {
@@ -698,9 +777,9 @@ const invoicesForItem = async (companyId, itemId, client = prisma) => {
   }));
 };
 
-const listInvoices = async (auth) => {
+const listInvoices = async (auth, req) => {
   requireRead(auth);
-  await syncCompanyBillableItems(auth.companyId);
+  await syncCompanyBillableItems(auth.companyId, auth, req);
   const rows = await prisma.invoice.findMany({
     where: tenantWhere(auth.companyId),
     include: INVOICE_INCLUDE,
@@ -709,15 +788,15 @@ const listInvoices = async (auth) => {
   return rows.map((row) => serializeInvoice(row, auth));
 };
 
-const getInvoice = async (auth, id) => {
+const getInvoice = async (auth, id, req) => {
   requireRead(auth);
-  await syncCompanyBillableItems(auth.companyId);
+  await syncCompanyBillableItems(auth.companyId, auth, req);
   return serializeInvoice(await loadInvoice(auth.companyId, id), auth);
 };
 
-const listUninvoiced = async (auth) => {
+const listUninvoiced = async (auth, req) => {
   requireRead(auth);
-  await syncCompanyBillableItems(auth.companyId);
+  await syncCompanyBillableItems(auth.companyId, auth, req);
   const items = await prisma.billableItem.findMany({
     where: { companyId: auth.companyId, voidedAt: null, writtenOffAt: null },
     include: {
@@ -784,13 +863,13 @@ const listUninvoiced = async (auth) => {
 
 const createDraft = async (auth, body, req) => {
   requireManage(auth);
-  await syncCompanyBillableItems(auth.companyId);
+  await syncCompanyBillableItems(auth.companyId, auth, req);
   if (!(body.billableItemIds || []).length && !(body.saleLineIds || []).length) {
     throw new ApiError(400, "At least one billable source is required");
   }
 
   const created = await prisma.$transaction(async (tx) => {
-    let customer = await ensureCustomer(tx, auth.companyId, body);
+    let customer = await ensureCustomer(tx, auth.companyId, body, auth, req);
     const billableItemIds = [...(body.billableItemIds || [])];
     for (const saleLineId of body.saleLineIds || []) {
       const sale = await tx.inventorySaleLine.findFirst({
@@ -952,7 +1031,7 @@ const createDraftFromSale = async (auth, body, req) => {
   if (!movement) throw new ApiError(409, "Sale has no stock movement");
 
   const item = await prisma.$transaction(async (tx) => {
-    const customer = await ensureCustomer(tx, auth.companyId, body);
+    const customer = await ensureCustomer(tx, auth.companyId, body, auth, req);
     if (!customer) throw new ApiError(400, "Customer is required");
     const attached = await attachSaleBillableItem(tx, {
       companyId: auth.companyId,
@@ -1108,7 +1187,7 @@ const timeLineIsCurrent = (line, item) => {
 
 const finalizeInvoice = async (auth, id, req) => {
   requireManage(auth);
-  await syncCompanyBillableItems(auth.companyId);
+  await syncCompanyBillableItems(auth.companyId, auth, req);
   const finalizedId = await prisma.$transaction(async (tx) => {
     const invoice = await tx.invoice.findFirst({
       where: tenantWhere(auth.companyId, { id }),
@@ -1317,9 +1396,9 @@ const getInvoiceTrace = async (auth, id) => {
   };
 };
 
-const getSourceInvoices = async (auth, sourceType, sourceId) => {
+const getSourceInvoices = async (auth, sourceType, sourceId, req) => {
   requireRead(auth);
-  await syncCompanyBillableItems(auth.companyId);
+  await syncCompanyBillableItems(auth.companyId, auth, req);
   const where = { companyId: auth.companyId, voidedAt: null };
   if (sourceType === "time") {
     where.timeEntryId = sourceId;

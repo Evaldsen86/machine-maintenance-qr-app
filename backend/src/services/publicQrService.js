@@ -321,7 +321,26 @@ const getPublicMachine = async (token) => {
   const images = qr.fields.includes("images") ? await listImages(qr.companyId, qr.machineId) : [];
   // Only a coarse timestamp is kept; anonymous visitors' IP addresses are not stored.
   if (!qr.lastScannedAt || Date.now() - qr.lastScannedAt.getTime() > 60_000) {
-    await prisma.qRCode.update({ where: { id: qr.id }, data: { lastScannedAt: new Date() } });
+    const scannedBefore = new Date(Date.now() - 60_000);
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.qRCode.updateMany({
+        where: {
+          id: qr.id,
+          OR: [{ lastScannedAt: null }, { lastScannedAt: { lte: scannedBefore } }],
+        },
+        data: { lastScannedAt: new Date() },
+      });
+      if (!updated.count) return;
+      await recordAuditLog({
+        tx,
+        companyId: qr.companyId,
+        action: "update",
+        entityType: "qr_code",
+        entityId: qr.id,
+        machineId: qr.machineId,
+        details: { scanned: true, public: true },
+      });
+    });
   }
   return fields.buildPublicMachine({ machine: qr.machine, profile: qr.machine.publicProfile, images, fields: qr.fields });
 };

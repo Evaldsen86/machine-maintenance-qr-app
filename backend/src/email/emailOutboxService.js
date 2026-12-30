@@ -254,11 +254,29 @@ const cancelClaimedEmail = (row, reason) =>
     return updated;
   });
 
-const cancelEmail = async (id, companyId, reason, tx = prisma) => {
-  return tx.emailOutbox.updateMany({
-    where: { id, companyId, status: { in: ["pending", "failed"] } },
-    data: { status: "cancelled", lastError: reason || "cancelled", cancelReason: reason || "cancelled" },
-  });
+const cancelEmail = async (id, companyId, reason, tx) => {
+  const run = async (client) => {
+    const pending = await client.emailOutbox.findFirst({
+      where: { id, companyId, status: { in: ["pending", "failed"] } },
+      select: { id: true },
+    });
+    const result = await client.emailOutbox.updateMany({
+      where: { id, companyId, status: { in: ["pending", "failed"] } },
+      data: { status: "cancelled", lastError: reason || "cancelled", cancelReason: reason || "cancelled" },
+    });
+    if (result.count && pending) {
+      await recordAuditLog({
+        tx: client,
+        companyId,
+        action: "status_change",
+        entityType: "email_outbox",
+        entityId: id,
+        details: { status: "cancelled", reason: reason || "cancelled" },
+      });
+    }
+    return result;
+  };
+  return tx ? run(tx) : prisma.$transaction(run);
 };
 
 module.exports = {

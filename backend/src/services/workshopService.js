@@ -136,30 +136,32 @@ const assertBillableCustomer = (billingMode, customerId) => {
   }
 };
 
-const resolveTaskCustomer = async (tx, auth, body) => {
+const resolveTaskCustomer = async (tx, auth, body, req) => {
   const requestedName = body.customerName !== undefined ? String(body.customerName || "").trim() : "";
   if (body.customerId) {
     const customer = await loadCustomer(auth.companyId, body.customerId, tx);
     if (!customer) throw new ApiError(404, "Customer not found");
     if (requestedName && requestedName.toLowerCase() !== String(customer.name || "").trim().toLowerCase()) {
-      return findOrCreateCustomer(tx, auth, requestedName);
+      return findOrCreateCustomer(tx, auth, requestedName, req);
     }
     return customer;
   }
-  if (requestedName) return findOrCreateCustomer(tx, auth, requestedName);
+  if (requestedName) return findOrCreateCustomer(tx, auth, requestedName, req);
   return null;
 };
 
-const findOrCreateCustomer = async (tx, auth, name) => {
+const findOrCreateCustomer = async (tx, auth, name, req) => {
   const trimmed = String(name || "").trim();
   if (!trimmed) return null;
   const existing = await tx.customer.findFirst({
     where: { companyId: auth.companyId, deletedAt: null, name: { equals: trimmed, mode: "insensitive" } },
   });
   if (existing) return existing;
-  return tx.customer.create({
+  const created = await tx.customer.create({
     data: { companyId: auth.companyId, name: trimmed },
   });
+  await writeAudit(tx, auth, req, { action: "create", entityType: "customer", entityId: created.id, details: { source: "task" } });
+  return created;
 };
 
 const replaceAssignees = async (tx, { companyId, taskId, assignedToIds, actorUserId }) => {
@@ -570,7 +572,7 @@ const createTask = async (auth, body, req) => {
     assertTaskMatchesWorkOrder(workOrder, machine.id);
   }
   const created = await prisma.$transaction(async (tx) => {
-    const customer = await resolveTaskCustomer(tx, auth, body);
+    const customer = await resolveTaskCustomer(tx, auth, body, req);
     const status = toDbStatus(body.status || "pending");
     const task = await tx.task.create({
       data: {
@@ -635,7 +637,7 @@ const updateTask = async (auth, id, body, req) => {
   }
   const updated = await prisma.$transaction(async (tx) => {
     const customer = body.customerId !== undefined || body.customerName !== undefined
-      ? await resolveTaskCustomer(tx, auth, body)
+      ? await resolveTaskCustomer(tx, auth, body, req)
       : null;
     const status = body.status ? toDbStatus(body.status) : existing.status;
     const data = {
