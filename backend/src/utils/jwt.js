@@ -9,10 +9,10 @@ const signAccessToken = (user) =>
       isCompanyAdmin: Boolean(user.isCompanyAdmin),
     },
     env.jwtSecret,
-    { expiresIn: env.jwtExpiresIn }
+    { expiresIn: env.jwtExpiresIn, algorithm: "HS256" }
   );
 
-const verifyAccessToken = (token) => jwt.verify(token, env.jwtSecret);
+const verifyAccessToken = (token) => jwt.verify(token, env.jwtSecret, { algorithms: ["HS256"] });
 
 module.exports = {
   signAccessToken,

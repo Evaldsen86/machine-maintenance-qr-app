@@ -142,7 +142,7 @@ describeDb("Tenant isolation API (integration)", () => {
       ["patch", `/machines/${B.machine.id}`, { name: "Hacked" }],
       ["delete", `/machines/${B.machine.id}`, {}],
       ["patch", `/users/${B.user.id}`, { status: "disabled" }],
-      ["post", "/qr-codes", { machineId: B.machine.id, qrToken: "cross-tenant-qr" }],
+      ["post", "/qr-codes", { machineId: B.machine.id }],
       ["post", `/time-entries/${B.entry.id}/approve`, {}],
       ["post", `/time-entries/${B.entry.id}/reject`, { leaderNotes: "x" }],
       ["post", `/time-entries/${B.entry.id}/request-correction`, { leaderNotes: "x" }],
@@ -223,6 +223,7 @@ describeDb("Tenant isolation API (integration)", () => {
         email: `disabled-${Date.now()}@example.test`,
         fullName: "Disabled",
         passwordHash: "not-a-login-hash",
+        isCompanyAdmin: true,
       },
     });
     const token = signAccessToken(user);

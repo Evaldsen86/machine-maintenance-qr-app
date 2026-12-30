@@ -1,4 +1,5 @@
 const express = require("express");
+const publicRoutes = require("./public.routes");
 const authRoutes = require("./auth.routes");
 const companyRoutes = require("./companies.routes");
 const userRoutes = require("./users.routes");
@@ -17,6 +18,7 @@ router.get("/health", (_req, res) => {
   res.json({ success: true, message: "Phase 6A API is running" });
 });
 
+router.use("/public", publicRoutes);
 router.use("/auth", authRoutes);
 router.use("/companies", companyRoutes);
 router.use("/users", userRoutes);

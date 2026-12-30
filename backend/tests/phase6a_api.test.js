@@ -16,7 +16,7 @@ describe("Phase 6A Prisma API (integration)", () => {
   const { prisma } = require("../src/lib/prisma");
 
   const adminEmail = (process.env.SEED_ADMIN_EMAIL || "admin@maskiina.local").toLowerCase();
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD || "ChangeMe123!";
+  const adminPassword = require("./support/seedCredentials").password;
 
   let token;
   let machineId;
@@ -26,8 +26,7 @@ describe("Phase 6A Prisma API (integration)", () => {
     await prisma.$connect();
 
     // Seed initial company + admin (idempotent).
-    const { execSync } = require("child_process");
-    execSync("node src/scripts/seed.js", { cwd: __dirname + "/.." });
+    require("./support/seedCredentials").runSeed();
 
     const loginRes = await request(app).post("/api/v1/auth/login").send({
       email: adminEmail,
@@ -108,17 +107,12 @@ describe("Phase 6A Prisma API (integration)", () => {
     expect(machineCreateRes.status).toBe(201);
     machineId = machineCreateRes.body?.data?.id;
 
-    qrToken = "qr-token-2-" + Date.now();
-
     const createRes = await request(app)
       .post("/api/v1/qr-codes")
       .set("Authorization", `Bearer ${token}`)
-      .send({
-        machineId,
-        qrToken,
-        publicSlug: "machine-" + machineId.slice(0, 8),
-      });
+      .send({ machineId });
     expect(createRes.status).toBe(201);
+    qrToken = createRes.body.data.publicUrl.split("/q/")[1];
 
     const validateRes = await request(app)
       .post("/api/v1/qr-codes/validate")

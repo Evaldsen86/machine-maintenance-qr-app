@@ -13,9 +13,9 @@ Use this checklist to verify the **backend pilot only** against a real PostgreSQ
 
 | Role        | Email                   | Password        |
 |-------------|-------------------------|-----------------|
-| Admin       | `admin@maskiina.local`  | `ChangeMe123!`  |
-| Leader      | `leader@maskiina.local` | `ChangeMe123!`  |
-| Technician  | `tech@maskiina.local`   | `ChangeMe123!`  |
+| Admin       | `admin@maskiina.local`  | `<SEED_PASSWORD>`  |
+| Leader      | `leader@maskiina.local` | `<SEED_PASSWORD>`  |
+| Technician  | `tech@maskiina.local`   | `<SEED_PASSWORD>`  |
 
 **Base URL:** `http://localhost:3000/api/v1`
 
@@ -190,7 +190,7 @@ curl http://localhost:3000/api/v1/health
 ```powershell
 curl -X POST http://localhost:3000/api/v1/auth/login `
   -H "Content-Type: application/json" `
-  -d '{"email":"tech@maskiina.local","password":"ChangeMe123!"}'
+  -d '{"email":"tech@maskiina.local","password":"<SEED_PASSWORD>"}'
 ```
 
 ### Leader
@@ -198,7 +198,7 @@ curl -X POST http://localhost:3000/api/v1/auth/login `
 ```powershell
 curl -X POST http://localhost:3000/api/v1/auth/login `
   -H "Content-Type: application/json" `
-  -d '{"email":"leader@maskiina.local","password":"ChangeMe123!"}'
+  -d '{"email":"leader@maskiina.local","password":"<SEED_PASSWORD>"}'
 ```
 
 ### Admin (needed to create a machine)
@@ -206,7 +206,7 @@ curl -X POST http://localhost:3000/api/v1/auth/login `
 ```powershell
 curl -X POST http://localhost:3000/api/v1/auth/login `
   -H "Content-Type: application/json" `
-  -d '{"email":"admin@maskiina.local","password":"ChangeMe123!"}'
+  -d '{"email":"admin@maskiina.local","password":"<SEED_PASSWORD>"}'
 ```
 
 **Expected response (200):**

@@ -179,6 +179,9 @@ model Company {
   invoiceTimeLines  InvoiceTimeLine[]
   notificationSettings CompanyNotificationSetting[]
   emailOutbox       EmailOutbox[]
+  publicQrSetting   CompanyPublicQrSetting?
+  machinePublicProfiles MachinePublicProfile[]
+  machinePublicImages   MachinePublicImage[]
 
   @@index([status])
   @@index([deletedAt])
@@ -309,6 +312,8 @@ model Machine {
   oilInformation     OilInformation[]
   offers             Offer[]
   timeEntries        TimeEntry[]
+  publicProfile      MachinePublicProfile?
+  publicImages       MachinePublicImage[]
 
   @@unique([companyId, serialNumber])
   @@index([companyId, status])
@@ -349,6 +354,9 @@ model QRCode {
   companyId         String        @map("company_id") @db.Uuid
   machineId         String        @map("machine_id") @db.Uuid
   qrToken           String        @map("qr_token")
+  /// Server-generated token for anonymous access. Null on legacy rows, which stay internal.
+  publicToken       String?       @unique @map("public_token")
+  revokedAt         DateTime?     @map("revoked_at")
   publicSlug        String?       @map("public_slug")
   payloadHash       String?       @map("payload_hash")
   status            QRCodeStatus  @default(active)
@@ -891,3 +899,62 @@ model EmailOutbox {
   @@map("email_outbox")
 }
 
+
+// --- Public QR access (see docs/PUBLIC_QR_ACCESS_DESIGN.md) ---
+
+model CompanyPublicQrSetting {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId    String   @unique @map("company_id") @db.Uuid
+  enabled      Boolean  @default(false)
+  /// Keys from the server-side allowlist in backend/src/utils/publicQrFields.js
+  publicFields String[] @default([]) @map("public_fields")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@map("company_public_qr_settings")
+}
+
+/// Technical data an administrator has explicitly entered and approved for publication.
+/// Machine.specifications and Machine.metadata are never read for public output.
+model MachinePublicProfile {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId             String    @map("company_id") @db.Uuid
+  machineId             String    @unique @map("machine_id") @db.Uuid
+  isPublished           Boolean   @default(false) @map("is_published")
+  approvedAt            DateTime? @map("approved_at")
+  approvedByUserId      String?   @map("approved_by_user_id") @db.Uuid
+  publicName            String?   @map("public_name")
+  category              String?
+  year                  Int?
+  identificationNumbers Json      @default("{}") @map("identification_numbers")
+  specifications        Json      @default("{}")
+  equipment             Json      @default("[]")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  company               Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  machine               Machine   @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("machine_public_profiles")
+}
+
+/// Small, metadata-stripped images approved for the public page. Kept apart from documents.
+model MachinePublicImage {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  machineId String   @map("machine_id") @db.Uuid
+  caption   String?
+  mimeType  String   @map("mime_type")
+  data      Bytes
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  machine   Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, machineId])
+  @@map("machine_public_images")
+}

@@ -8,6 +8,19 @@ const { ApiError } = require("./utils/apiError");
 
 const app = express();
 
+app.disable("x-powered-by");
+if (env.trustProxy > 0) app.set("trust proxy", env.trustProxy);
+
+app.use((_req, res, next) => {
+  res.set({
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Cache-Control": "no-store",
+  });
+  next();
+});
+
 const corsOptions = {
   origin(origin, callback) {
     // Allow non-browser clients and same-origin no-origin requests.
@@ -21,7 +34,9 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 app.use(express.json({ limit: "2mb" }));
-app.use(morgan(env.nodeEnv === "production" ? "combined" : "dev"));
+// Keep public QR tokens out of access logs.
+morgan.token("url", (req) => (req.originalUrl || req.url).replace(/(\/public\/qr\/)[^/?]+/i, "$1[redacted]"));
+if (env.nodeEnv !== "test") app.use(morgan(env.nodeEnv === "production" ? "combined" : "dev"));
 
 app.get("/health", (_req, res) => {
   res.json({ success: true, message: "Backend foundation alive" });
