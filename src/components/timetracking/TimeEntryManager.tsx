@@ -489,6 +489,12 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
                         <Badge variant={getStatusVariant(entry.status)}>
                           {getStatusLabel(entry.status)}
                         </Badge>
+                        {entry.status === 'approved' && (entry.hourlyRateInternal != null || entry.hourlyRateCustomer != null) && (
+                          <div className="mt-1 text-xs text-muted-foreground">
+                            {entry.hourlyRateInternal != null && <div>Kostpris: {entry.hourlyRateInternal}</div>}
+                            {entry.hourlyRateCustomer != null && <div>Salgspris: {entry.hourlyRateCustomer}</div>}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">

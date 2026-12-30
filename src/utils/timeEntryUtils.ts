@@ -25,6 +25,8 @@ export type ApiTimeEntryRow = {
   equipmentType?: string | null;
   archivedAt?: string | null;
   archivedBy?: string | null;
+  hourlyRateInternal?: number | string | null;
+  hourlyRateCustomer?: number | string | null;
   user?: { id?: string; fullName?: string };
   machine?: { id?: string; name?: string };
   parts?: Array<{
@@ -134,6 +136,8 @@ export const mapApiTimeEntryToUi = (
     archivedAt: row.archivedAt || undefined,
     archivedBy: row.archivedBy || undefined,
     machineName,
+    hourlyRateInternal: row.hourlyRateInternal == null || row.hourlyRateInternal === '' ? undefined : Number(row.hourlyRateInternal),
+    hourlyRateCustomer: row.hourlyRateCustomer == null || row.hourlyRateCustomer === '' ? undefined : Number(row.hourlyRateCustomer),
   };
 };
 

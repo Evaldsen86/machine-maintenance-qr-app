@@ -54,7 +54,7 @@ const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const [showQRScanner, setShowQRScanner] = useState(false);
   const isMobile = useIsMobile();
-  const canOpenSettings = isAuthenticated && (user?.role === 'admin' || Boolean(user?.capabilities?.managePublicQr));
+  const canOpenSettings = isAuthenticated && (user?.role === 'admin' || Boolean(user?.capabilities?.managePublicQr) || Boolean(user?.capabilities?.manageRates));
   const serverMode = isApiConfigured();
   const canOpenAutomation = serverMode && isAuthenticated && Boolean(user?.capabilities?.readAutomation);
   const canOpenUsers = isAuthenticated && (isDemoMode ? canManageUsers() : Boolean(user?.capabilities?.manageUsers) || user?.role === 'admin');

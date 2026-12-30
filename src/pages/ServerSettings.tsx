@@ -1,5 +1,6 @@
 import PublicQrSettingsCard from '@/components/public-qr/PublicQrSettingsCard';
 import TimeEntryNotificationSettings from '@/components/settings/TimeEntryNotificationSettings';
+import RatesSettingsCard from '@/components/settings/RatesSettingsCard';
 import { useAuth } from '@/hooks/useAuth';
 
 const ServerSettings = () => {
@@ -10,6 +11,7 @@ const ServerSettings = () => {
       <div className="max-w-3xl space-y-6">
         {user?.capabilities?.managePublicQr && <PublicQrSettingsCard />}
         {hasPermission('admin') && <TimeEntryNotificationSettings />}
+        {Boolean(user?.capabilities?.manageRates) && <RatesSettingsCard />}
       </div>
     </main>
   );

@@ -50,6 +50,18 @@ describe("Time entries API (integration)", () => {
 
     const techUser = await prisma.user.findFirst({ where: { email: techEmail } });
     companyId = techUser.companyId;
+    await prisma.rateCard.deleteMany({ where: { companyId } });
+
+    const costRate = await request(app)
+      .post("/api/v1/rates")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        kind: "cost",
+        userId: techUser.id,
+        hourlyRate: 210,
+        validFrom: "2020-01-01T00:00:00.000Z",
+      });
+    expect(costRate.status).toBe(201);
 
     const machineRes = await request(app)
       .post("/api/v1/machines")

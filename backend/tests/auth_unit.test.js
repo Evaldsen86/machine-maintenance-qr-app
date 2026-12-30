@@ -49,6 +49,8 @@ describe("login validation and finance capabilities", () => {
     expect(caps.manageMachines).toBe(false);
     expect(caps.manageUsers).toBe(false);
     expect(caps.manageAutomation).toBe(false);
+    expect(caps.manageRates).toBe(true);
+    expect(caps.readCostRates).toBe(true);
   });
 
   test("a user without a role cannot read machines", () => {
