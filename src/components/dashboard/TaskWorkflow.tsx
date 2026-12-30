@@ -50,6 +50,7 @@ import {
   patchTimeEntryOnApi,
   type ApiTimeEntryRow,
 } from '@/utils/timeEntryUtils';
+import { applyTaskPartsPoll } from '@/utils/taskPartsPoll';
 
 interface TaskWorkflowProps {
   task: Task;
@@ -81,6 +82,9 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
   const partsPatchChainRef = useRef(Promise.resolve());
   const partsPatchReadyRef = useRef(false);
   const stoppingPartsRef = useRef(false);
+  const activeEntryIdRef = useRef<string | null>(null);
+  const partsUsedRef = useRef<Part[]>([]);
+  partsUsedRef.current = partsUsed;
 
   // Update state when task prop changes
   useEffect(() => {
@@ -100,10 +104,22 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     setActiveTimeEntries(activeEntries);
     const myActiveEntry = activeEntries.find((entry: TimeEntry) => entry.userId === user?.id);
     if (myActiveEntry) {
+      const nextParts = applyTaskPartsPoll({
+        localEntryId: activeEntryIdRef.current,
+        localParts: partsUsedRef.current,
+        localRevision: partsRevisionRef.current,
+        polledEntryId: myActiveEntry.id,
+        polledParts: myActiveEntry.partsUsed || [],
+        polledRevision: myActiveEntry.partsRevision || 0,
+      });
+      activeEntryIdRef.current = myActiveEntry.id;
       setCurrentTimeEntry(myActiveEntry);
       setIsWorking(true);
-      setPartsUsed(myActiveEntry.partsUsed || []);
+      if (nextParts.parts !== partsUsedRef.current) {
+        setPartsUsed(nextParts.parts);
+      }
     } else {
+      activeEntryIdRef.current = null;
       setCurrentTimeEntry(null);
       setIsWorking(false);
     }
@@ -175,6 +191,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
           description: `Arbejde på: ${task.title}`,
         });
         const mapped = mapApiTimeEntryToUi(started, machine.id);
+        activeEntryIdRef.current = mapped.id;
         setCurrentTimeEntry(mapped);
         setIsWorking(true);
         setPartsUsed([]);
@@ -205,6 +222,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       partsUsed: []
     };
 
+    activeEntryIdRef.current = newTimeEntry.id;
     setCurrentTimeEntry(newTimeEntry);
     setIsWorking(true);
     setPartsUsed([]);
@@ -255,6 +273,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
         if (minutes > 0) {
           await api(`/time-entries/${currentTimeEntry.id}/submit`, 'POST', {});
         }
+        activeEntryIdRef.current = null;
         setCurrentTimeEntry(null);
         setIsWorking(false);
         const updatedTask: Task = { ...task, status: 'completed' };
@@ -306,6 +325,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       return;
     }
 
+    activeEntryIdRef.current = null;
     setCurrentTimeEntry(null);
     setIsWorking(false);
 
@@ -657,7 +677,10 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
             {(hasPermission('mechanic') || hasPermission('technician') || hasPermission('admin') || hasPermission('blacksmith')) && (
               <PartsManager
                 parts={partsUsed}
-                onPartsChange={setPartsUsed}
+                onPartsChange={(nextParts) => {
+                  partsUsedRef.current = nextParts;
+                  setPartsUsed(nextParts);
+                }}
                 machineId={machine.id}
               />
             )}
