@@ -18,6 +18,7 @@ import Inventory from "./pages/Inventory";
 import Invoices from "./pages/Invoices";
 import Archive from "./pages/Archive";
 import TimeRegistration from "./pages/TimeRegistration";
+import Payroll from "./pages/Payroll";
 import ServerSettings from "./pages/ServerSettings";
 import Automation from "./pages/Automation";
 import PublicQr from "./pages/PublicQr";
@@ -115,6 +116,11 @@ const ServerRoutes = () => {
         <ProtectedRoute>
           <TimeRegistration />
         </ProtectedRoute>
+      } />
+      <Route path="/lon" element={
+        <RoleRoute allowed={Boolean(user?.capabilities?.exportPayroll) || hasPermission('admin')}>
+          <Payroll />
+        </RoleRoute>
       } />
       <Route path="*" element={<ProtectedRoute><Navigate to="/dashboard" replace /></ProtectedRoute>} />
     </Routes>

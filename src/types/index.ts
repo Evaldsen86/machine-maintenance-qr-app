@@ -36,6 +36,7 @@ export interface Capabilities {
   manageRates?: boolean;
   readCostRates?: boolean;
   readSalesRates?: boolean;
+  exportPayroll?: boolean;
 }
 
 export interface Location {
