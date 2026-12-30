@@ -241,6 +241,40 @@ describeDb("Customers, work orders and tasks API (integration)", () => {
     expect(await prisma.taskAssignee.count({ where: { taskId: created.body.data.id } })).toBe(0);
   });
 
+  test("changed task customer name survives a reload", async () => {
+    const original = await api("post", "/customers", A.leader.jwt).send({ name: "Fiktiv Havn 811" });
+    expect(original.status).toBe(201);
+    const created = await api("post", "/tasks", A.leader.jwt).send({
+      machineId: A.machine.id,
+      title: "Kundenavn redigeres",
+      customerId: original.body.data.id,
+      customerName: "Fiktiv Havn 811",
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.customerId).toBe(original.body.data.id);
+
+    const renamed = await api("patch", `/tasks/${created.body.data.id}`, A.leader.jwt).send({
+      customerId: original.body.data.id,
+      customerName: "Fiktiv Havn Edited 811",
+    });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.data.customerName).toBe("Fiktiv Havn Edited 811");
+    expect(renamed.body.data.customerId).not.toBe(original.body.data.id);
+
+    const reloaded = await api("get", `/tasks/${created.body.data.id}`, A.admin.jwt);
+    expect(reloaded.status).toBe(200);
+    expect(reloaded.body.data.customerName).toBe("Fiktiv Havn Edited 811");
+    expect(reloaded.body.data.customerId).toBe(renamed.body.data.customerId);
+
+    const matching = await api("patch", `/tasks/${created.body.data.id}`, A.leader.jwt).send({
+      customerId: null,
+      customerName: "Fiktiv Havn 811",
+    });
+    expect(matching.status).toBe(200);
+    expect(matching.body.data.customerName).toBe("Fiktiv Havn 811");
+    expect(matching.body.data.customerId).toBe(original.body.data.id);
+  });
+
   test("task work order link rejects a different machine", async () => {
     const otherMachine = await prisma.machine.create({
       data: {

@@ -76,6 +76,7 @@ export const toApiTaskBody = (task: Partial<Task>, machineId?: string) => {
   if (task.equipmentType !== undefined) body.equipmentType = task.equipmentType;
   if (task.customerName !== undefined) body.customerName = task.customerName;
   if (task.customerId && UUID.test(task.customerId)) body.customerId = task.customerId;
+  else if (task.customerName !== undefined && task.customerId === undefined) body.customerId = null;
   if (task.hourlyRate !== undefined) body.hourlyRate = task.hourlyRate;
   if (task.assignedToIds !== undefined) body.assignedToIds = task.assignedToIds;
   if (task.assignedTo !== undefined) body.assignedTo = task.assignedTo;

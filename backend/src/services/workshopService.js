@@ -122,6 +122,20 @@ const assertBillableCustomer = (billingMode, customerId) => {
   }
 };
 
+const resolveTaskCustomer = async (tx, auth, body) => {
+  const requestedName = body.customerName !== undefined ? String(body.customerName || "").trim() : "";
+  if (body.customerId) {
+    const customer = await loadCustomer(auth.companyId, body.customerId, tx);
+    if (!customer) throw new ApiError(404, "Customer not found");
+    if (requestedName && requestedName.toLowerCase() !== String(customer.name || "").trim().toLowerCase()) {
+      return findOrCreateCustomer(tx, auth, requestedName);
+    }
+    return customer;
+  }
+  if (requestedName) return findOrCreateCustomer(tx, auth, requestedName);
+  return null;
+};
+
 const findOrCreateCustomer = async (tx, auth, name) => {
   const trimmed = String(name || "").trim();
   if (!trimmed) return null;
@@ -591,13 +605,7 @@ const createTask = async (auth, body, req) => {
     assertTaskMatchesWorkOrder(workOrder, machine.id);
   }
   const created = await prisma.$transaction(async (tx) => {
-    let customer = null;
-    if (body.customerId) {
-      customer = await loadCustomer(auth.companyId, body.customerId, tx);
-      if (!customer) throw new ApiError(404, "Customer not found");
-    } else if (body.customerName) {
-      customer = await findOrCreateCustomer(tx, auth, body.customerName);
-    }
+    const customer = await resolveTaskCustomer(tx, auth, body);
     const status = toDbStatus(body.status || "pending");
     const task = await tx.task.create({
       data: {
@@ -664,20 +672,16 @@ const updateTask = async (auth, id, body, req) => {
     if (!workOrder) throw new ApiError(404, "Work order not found");
   }
   const updated = await prisma.$transaction(async (tx) => {
-    let customer = null;
-    if (body.customerId) {
-      customer = await loadCustomer(auth.companyId, body.customerId, tx);
-      if (!customer) throw new ApiError(404, "Customer not found");
-    } else if (body.customerName) {
-      customer = await findOrCreateCustomer(tx, auth, body.customerName);
-    }
+    const customer = body.customerId !== undefined || body.customerName !== undefined
+      ? await resolveTaskCustomer(tx, auth, body)
+      : null;
     const status = body.status ? toDbStatus(body.status) : existing.status;
     const data = {
       metadata: metadataFromTaskBody(
         {
           ...body,
-          customerId: customer?.id || body.customerId,
-          customerName: customer?.name || body.customerName,
+          customerId: customer ? customer.id : body.customerId === null ? null : body.customerId,
+          customerName: customer ? customer.name : body.customerName,
         },
         existing.metadata
       ),

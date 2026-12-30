@@ -25,6 +25,8 @@ import { getStatusDetails } from '@/utils/equipmentTranslations';
 import { mockUsers } from '@/data/mockData';
 import { formatCurrency } from '@/utils/currencyUtils';
 import TaskWorkflow from './TaskWorkflow';
+import { apiRequest, isApiConfigured } from '@/lib/apiClient';
+import { roleCodes } from '@/lib/mapApiUser';
 import {
   addAssigneeToTask,
   assigneesPayloadFromIds,
@@ -32,6 +34,34 @@ import {
   getTaskAssigneeIds,
   isTaskAssignedToCurrentUser,
 } from '@/utils/taskAssignees';
+
+const ASSIGNABLE_ROLES = new Set(['driver', 'mechanic', 'technician', 'blacksmith', 'admin']);
+
+interface AssigneeOption {
+  id: string;
+  name: string;
+  role: string;
+}
+
+const localAssigneeUsers = (): AssigneeOption[] => {
+  try {
+    const stored = localStorage.getItem('users');
+    const parsed = stored ? JSON.parse(stored) : mockUsers;
+    if (!Array.isArray(parsed)) return mockUsers;
+    return parsed.filter((user: AssigneeOption) => user?.id && user?.name);
+  } catch {
+    return mockUsers;
+  }
+};
+
+const roleLabel = (role: string) => {
+  if (role === 'admin') return 'Administrator';
+  if (role === 'leader') return 'Leder';
+  if (role === 'mechanic') return 'Mekaniker';
+  if (role === 'technician') return 'Tekniker';
+  if (role === 'blacksmith') return 'Smed';
+  return 'Chauffør';
+};
 
 interface TaskDialogProps {
   task: Task;
@@ -58,6 +88,10 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
   const [hourlyRate, setHourlyRate] = useState(task.hourlyRate || 750);
   const [estimatedHours, setEstimatedHours] = useState(task.estimatedHours || 2);
   const [currentTask, setCurrentTask] = useState(task);
+  const apiMode = isApiConfigured();
+  const [assignableUsers, setAssignableUsers] = useState<AssigneeOption[]>(() =>
+    apiMode ? [] : localAssigneeUsers()
+  );
 
   // Update state when task prop changes
   useEffect(() => {
@@ -69,18 +103,46 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
     setEstimatedHours(task.estimatedHours || 2);
   }, [task]);
 
+  useEffect(() => {
+    if (!apiMode) {
+      setAssignableUsers(localAssigneeUsers());
+      return;
+    }
+    if (!isOpen) return;
+    let cancelled = false;
+    apiRequest<{ data: Array<{ id: string; fullName?: string; status?: string; roles?: Array<string | { code?: string }> }> }>('/users')
+      .then((res) => {
+        if (cancelled) return;
+        const mapped = (res.data || [])
+          .filter((row) => row.id && (!row.status || row.status === 'active'))
+          .map((row) => {
+            const codes = roleCodes(row.roles);
+            const role = codes.find((code) => ASSIGNABLE_ROLES.has(code)) || codes[0] || 'technician';
+            return { id: row.id, name: row.fullName || row.id, role };
+          });
+        setAssignableUsers(mapped);
+      })
+      .catch(() => {
+        if (!cancelled) setAssignableUsers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode, isOpen]);
+
   const canEdit = hasPermission('admin') || hasPermission('leader') || hasPermission('mechanic') || hasPermission('technician');
   const canAssign = hasPermission('admin') || hasPermission('leader');
   const canChangeStatus = hasPermission('admin') || hasPermission('leader') || hasPermission('lagermand');
   const canTakeTask = hasPermission('mechanic') || hasPermission('technician') || hasPermission('admin') || hasPermission('blacksmith');
 
-  const eligibleUsers = mockUsers.filter(u => 
-    u.role === 'driver' || 
-    u.role === 'mechanic' || 
-    u.role === 'technician' || 
-    u.role === 'blacksmith' || 
-    u.role === 'admin'
-  );
+  const assignedIds = getTaskAssigneeIds(currentTask);
+  const eligibleUsers = assignableUsers.filter((u) => ASSIGNABLE_ROLES.has(u.role) || selectedAssigneeIds.includes(u.id) || assignedIds.includes(u.id));
+  for (const id of [...selectedAssigneeIds, ...assignedIds]) {
+    if (!eligibleUsers.some((u) => u.id === id)) {
+      const known = assignableUsers.find((u) => u.id === id);
+      eligibleUsers.push(known || { id, name: id, role: 'technician' });
+    }
+  }
 
   const getPriorityIcon = (priority: string) => {
     switch (priority) {
@@ -107,7 +169,7 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
   };
 
   const getUserName = (userId: string) => {
-    const user = mockUsers.find(u => u.id === userId);
+    const user = assignableUsers.find((u) => u.id === userId) || eligibleUsers.find((u) => u.id === userId);
     return user?.name || userId;
   };
 
@@ -141,13 +203,16 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
   // Start work is handled by TaskWorkflow component directly
 
   const handleSaveChanges = async () => {
+    const cleared = selectedAssigneeIds.length === 0;
     const { assignedTo: nextTo, assignedToIds: nextIds } = assigneesPayloadFromIds(selectedAssigneeIds);
+    const nameChanged = customerName.trim() !== (currentTask.customerName || '').trim();
     const updatedTask: Task = {
       ...currentTask,
-      assignedTo: nextTo,
-      assignedToIds: nextIds,
+      assignedTo: cleared ? undefined : nextTo,
+      assignedToIds: cleared ? [] : nextIds,
       status: taskStatus,
       customerName,
+      customerId: nameChanged ? undefined : currentTask.customerId,
       hourlyRate,
       estimatedHours
     };
@@ -278,15 +343,7 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
                           >
                             {u.name}
                             <span className="text-muted-foreground ml-1">
-                              ({u.role === 'admin'
-                                ? 'Administrator'
-                                : u.role === 'mechanic'
-                                  ? 'Mekaniker'
-                                  : u.role === 'technician'
-                                    ? 'Tekniker'
-                                    : u.role === 'blacksmith'
-                                      ? 'Smed'
-                                      : 'Chauffør'})
+                              ({roleLabel(u.role)})
                             </span>
                           </Label>
                         </div>
