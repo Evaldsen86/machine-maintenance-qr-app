@@ -366,43 +366,93 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
       });
     }
 
+    const inventoryGroups = new Map();
     for (const part of entry.parts || []) {
-      const movement = part.inventoryPartId
-        ? await client.stockMovement.findFirst({
-            where: {
-              companyId,
-              inventoryPartId: part.inventoryPartId,
-              sourceType: "time_entry",
-              sourceId: entry.id,
-              type: "consumption",
-            },
-            orderBy: { occurredAt: "desc" },
-          })
-        : null;
-      if (movement) {
-        const already = await client.billableItem.findFirst({
-          where: { companyId, stockMovementId: movement.id, voidedAt: null },
+      if (!part.inventoryPartId) {
+        await upsertBillableItem(client, {
+          companyId,
+          sourceType: "material",
+          timeEntryPartId: part.id,
+          stockMovementId: null,
+          customerId,
+          workOrderId: entry.workOrderId,
+          machineId: entry.machineId,
+          taskId: entry.taskId,
+          quantity: qty(part.quantity),
+          unit: "stk",
+          unitPrice: money(part.unitPrice),
+          unitCost: null,
+          amount: materialAmount(part.quantity, part.unitPrice),
+          currency: "DKK",
+          approvedAt: entry.approvedAt,
+          description: part.name,
         });
-        if (already) continue;
+        continue;
       }
-      await upsertBillableItem(client, {
+      const group = inventoryGroups.get(part.inventoryPartId) || [];
+      group.push(part);
+      inventoryGroups.set(part.inventoryPartId, group);
+    }
+
+    for (const [inventoryPartId, parts] of inventoryGroups) {
+      const movement = await client.stockMovement.findFirst({
+        where: {
+          companyId,
+          inventoryPartId,
+          sourceType: "time_entry",
+          sourceId: entry.id,
+          type: "consumption",
+        },
+        orderBy: { occurredAt: "desc" },
+      });
+      const quantity = qty(parts.reduce((sum, part) => sum + Number(part.quantity || 0), 0));
+      const amount = money(parts.reduce((sum, part) => sum + materialAmount(part.quantity, part.unitPrice), 0));
+      const unitPrice = quantity ? money(amount / quantity) : money(parts[0].unitPrice);
+      const payload = {
         companyId,
         sourceType: "material",
-        timeEntryPartId: movement ? null : part.id,
+        timeEntryPartId: movement ? null : parts[0].id,
         stockMovementId: movement ? movement.id : null,
         customerId,
         workOrderId: entry.workOrderId,
         machineId: entry.machineId,
         taskId: entry.taskId,
-        quantity: qty(part.quantity),
+        quantity,
         unit: "stk",
-        unitPrice: money(part.unitPrice),
+        unitPrice,
         unitCost: null,
-        amount: materialAmount(part.quantity, part.unitPrice),
+        amount,
         currency: "DKK",
         approvedAt: entry.approvedAt,
-        description: part.name,
+        description: parts.map((part) => part.name).filter(Boolean).join(", ") || parts[0].name,
+      };
+      if (!movement) {
+        for (const part of parts) {
+          await upsertBillableItem(client, {
+            ...payload,
+            timeEntryPartId: part.id,
+            quantity: qty(part.quantity),
+            unitPrice: money(part.unitPrice),
+            amount: materialAmount(part.quantity, part.unitPrice),
+            description: part.name,
+          });
+        }
+        continue;
+      }
+      const existing = await client.billableItem.findFirst({
+        where: { companyId, stockMovementId: movement.id, voidedAt: null },
+        include: { allocations: { where: { releasedAt: null } } },
       });
+      if (!existing) {
+        await upsertBillableItem(client, payload);
+        continue;
+      }
+      if (existing.allocations.length === 0 && (qty(existing.quantity) !== quantity || money(existing.amount) !== amount)) {
+        await client.billableItem.update({
+          where: { id: existing.id },
+          data: { quantity, unitPrice, amount, description: payload.description },
+        });
+      }
     }
   }
 

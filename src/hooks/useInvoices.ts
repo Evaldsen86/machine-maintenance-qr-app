@@ -3,6 +3,7 @@ import { Invoice, InvoiceItem } from '@/types';
 import { isApiConfigured } from '@/lib/apiClient';
 import { api } from '@/lib/publicQr';
 import { useAuth } from '@/hooks/useAuth';
+import { displayInvoiceLine } from '@/utils/invoiceLineDisplay';
 
 const STORAGE_KEY = 'invoices';
 
@@ -53,18 +54,21 @@ const mapApiInvoice = (row: ApiInvoice): Invoice => ({
   date: row.date,
   dueDate: row.dueDate || row.date,
   status: row.status,
-  items: (row.items || []).map((item) => ({
+  items: (row.items || []).map((item) => {
+    const display = displayInvoiceLine(item);
+    return {
     id: item.id,
     type: item.type || (item.timeEntryId ? 'time' : 'part'),
     description: item.description,
-    quantity: item.quantity,
-    unitPrice: item.unit === 'minute' ? item.unitPrice / 60 : item.unitPrice,
-    totalPrice: item.lineTotal,
+    quantity: display.quantity,
+    unitPrice: display.unitPrice,
+    totalPrice: display.totalPrice,
     timeEntryId: item.timeEntryId || undefined,
     partId: item.partId || undefined,
     billableItemId: item.billableItemId || undefined,
     source: item.source || undefined,
-  })),
+    };
+  }),
   subtotal: row.subtotal,
   vat: row.vat,
   total: row.total,

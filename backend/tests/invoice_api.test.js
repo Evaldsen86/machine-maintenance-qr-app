@@ -462,4 +462,74 @@ describeDb("Invoice API (integration)", () => {
     expect(firstSource.body.data.invoices.map((row) => row.invoiceId)).toEqual([firstDraft.body.data.id]);
     expect(secondSource.body.data.invoices.map((row) => row.invoiceId)).toEqual([secondDraft.body.data.id]);
   });
+
+  test("two part rows for the same inventory part bill the full consumed quantity once", async () => {
+    const created = await api("post", "/inventory", A.warehouse.jwt).send({
+      name: "Fiktiv dobbeltlinje",
+      partNumber: `ROW-${crypto.randomUUID().slice(0, 8)}`,
+      quantity: 10,
+      unitPrice: 100,
+      purchasePrice: 40,
+    });
+    expect(created.status).toBe(201);
+    const entry = await approvedEntry(A, {
+      description: "Fiktiv tid med to ens reservedele",
+      durationMinutes: 30,
+      billableMinutes: 30,
+    });
+    await prisma.timeEntryPart.createMany({
+      data: [
+        {
+          companyId: A.company.id,
+          timeEntryId: entry.id,
+          inventoryPartId: created.body.data.id,
+          name: "Fiktiv dobbeltlinje",
+          partNumber: created.body.data.partNumber,
+          quantity: 1,
+          unitPrice: 100,
+          lineTotal: 100,
+        },
+        {
+          companyId: A.company.id,
+          timeEntryId: entry.id,
+          inventoryPartId: created.body.data.id,
+          name: "Fiktiv dobbeltlinje",
+          partNumber: created.body.data.partNumber,
+          quantity: 2,
+          unitPrice: 100,
+          lineTotal: 200,
+        },
+      ],
+    });
+    const movement = await prisma.stockMovement.create({
+      data: {
+        companyId: A.company.id,
+        inventoryPartId: created.body.data.id,
+        type: "consumption",
+        quantityDelta: -3,
+        quantityAfter: 7,
+        unitCost: 40,
+        sourceType: "time_entry",
+        sourceId: entry.id,
+      },
+    });
+
+    const uninvoiced = await api("get", "/billing/uninvoiced", A.admin.jwt);
+    expect(uninvoiced.status).toBe(200);
+    const material = uninvoiced.body.data.find((row) => row.source?.stockMovementId === movement.id);
+    expect(material).toBeTruthy();
+    expect(Number(material.quantity)).toBe(3);
+    expect(Number(material.amount)).toBe(300);
+    const sameMovement = uninvoiced.body.data.filter((row) => row.source?.stockMovementId === movement.id);
+    expect(sameMovement).toHaveLength(1);
+
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [material.id] });
+    expect(draft.status).toBe(201);
+    expect(draft.body.data.items[0].source.stockMovementId).toBe(movement.id);
+    expect(Number(draft.body.data.items[0].quantity)).toBe(3);
+    expect(Number(draft.body.data.total)).toBe(300);
+
+    const again = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [material.id] });
+    expect(again.status).toBe(409);
+  });
 });

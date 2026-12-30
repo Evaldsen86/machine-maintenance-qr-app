@@ -12,7 +12,8 @@ const dmy = (iso: string) => {
 };
 
 const dkk = (n: number) => `DKK ${n.toLocaleString('da-DK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const qty = (n: number) => n.toLocaleString('da-DK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const qty = (n: number) => n.toLocaleString('da-DK', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+const unitPrice = (n: number) => `DKK ${n.toLocaleString('da-DK', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
 
 const dottedLabel = (doc: jsPDF, label: string, x: number, y: number) => doc.text(`${label} . . . . . . . . . . . .`, x, y);
 
@@ -101,7 +102,7 @@ export const generateInvoicePdf = (invoice: Invoice): void => {
     doc.text((item.description || '').slice(0, 54), 38, y);
     doc.text(qty(item.quantity), 134, y, { align: 'right' });
     doc.text('Styk', 149, y, { align: 'right' });
-    doc.text(dkk(item.unitPrice), 170, y, { align: 'right' });
+    doc.text(unitPrice(item.unitPrice), 170, y, { align: 'right' });
     doc.text(dkk(item.totalPrice), pageWidth - 14, y, { align: 'right' });
     y += 6;
   });
