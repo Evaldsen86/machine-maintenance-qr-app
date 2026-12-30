@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { Capabilities, User, UserRole } from '@/types';
+import { User, UserRole } from '@/types';
 import { toast } from "@/components/ui/use-toast";
 import {
   apiRequest,
@@ -10,6 +10,7 @@ import {
   setAccessToken,
 } from '@/lib/apiClient';
 import { isDemoMode } from '@/lib/appMode';
+import { ApiUser, mapApiUser } from '@/lib/mapApiUser';
 
 interface AuthContextType {
   user: User | null;
@@ -30,29 +31,7 @@ interface AuthContextType {
   markPasswordChanged: () => void;
 }
 
-interface ApiUser {
-  id: string;
-  email: string;
-  fullName: string;
-  isCompanyAdmin: boolean;
-  mustChangePassword?: boolean;
-  roles?: string[];
-  capabilities?: Capabilities;
-}
-
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-const ROLE_PRIORITY: UserRole[] = ['admin', 'leader', 'finance', 'lagermand', 'technician', 'blacksmith', 'mechanic', 'driver', 'customer', 'guest'];
-
-const toUser = (apiUser: ApiUser): User => ({
-  id: apiUser.id,
-  name: apiUser.fullName,
-  email: apiUser.email,
-  role: apiUser.isCompanyAdmin ? 'admin' : ROLE_PRIORITY.find((r) => apiUser.roles?.includes(r)) || 'viewer',
-  profileImage: null,
-  capabilities: apiUser.capabilities,
-  mustChangePassword: Boolean(apiUser.mustChangePassword),
-});
 
 const readDemoUser = (): User | null => {
   if (!isDemoMode) return null;
@@ -90,10 +69,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .then(async (ok) => {
           if (!ok) return;
           const result = await apiRequest<{ user: ApiUser }>('/auth/me');
-          setUser(toUser(result.user));
+          setUser(mapApiUser(result.user));
         })
-        .catch((error) => {
-          if (error instanceof ApiClientError && error.status === 401) clearSession();
+        .catch(() => {
+          // A restored session is valid only after the API confirms it.
+          clearSession();
         })
         .finally(() => setIsLoading(false));
     } else {
@@ -122,8 +102,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           auth: false,
         });
         setAccessToken(result.token);
-        return welcome(toUser(result.user));
+        return welcome(mapApiUser(result.user));
       } catch (error) {
+        // A failed API login must never open or keep a local session.
+        clearSession();
         if (error instanceof ApiClientError) {
           if (error.status === 429) return fail("For mange forsøg. Vent et kvarter og prøv igen.");
           if (error.status === 400 || error.status === 401) return fail("Ugyldige loginoplysninger. Prøv igen.");

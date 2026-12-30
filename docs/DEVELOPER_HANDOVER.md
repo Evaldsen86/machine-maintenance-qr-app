@@ -48,7 +48,7 @@ npm install
 npm run demo       # http://localhost:8081
 ```
 
-Leave `VITE_API_URL` unset for the demo. Demo mode exists only on the dev server. Supabase variables are no longer required.
+Leave `VITE_API_URL` unset for the demo. Demo mode exists only on the dev server when `VITE_DEMO_MODE=true` (`npm run demo`). A failed API login never opens a local session. Supabase variables are no longer required.
 
 ### Backend on an isolated database
 

@@ -7,7 +7,7 @@ Til mødet med udvikleren. Selve gennemgangen tager cirka 15 minutter.
 ## Før mødet
 
 1. Hent koden med rettelserne. Er pull requesten ikke flettet ind, så skift til branchen `cursor/public-qr-security-bdad`.
-2. Kør `npm install` og derefter `npm run demo`. Åbn http://localhost:8081. Der må ikke stå en `VITE_API_URL` i en `.env`-fil i projektmappen.
+2. Kør `npm install` og derefter `npm run demo`. Det sætter demoflaget `VITE_DEMO_MODE=true`. Åbn http://localhost:8081. Der må ikke stå en `VITE_API_URL` i en `.env`-fil i projektmappen.
 3. Brug en **ny, tom browserprofil** (fx en gæsteprofil i Chrome). Så blandes demoen ikke med rigtige data. Bliv i samme profil hele vejen.
 4. Skriv **DEMO** foran alle navne. Brug ingen rigtige kunder eller medarbejdere.
 5. Prøv forløbet igennem én gang inden møtet.

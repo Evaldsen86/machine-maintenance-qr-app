@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "demo": "vite --mode demo",
+    "test:auth-hardening": "node scripts/check-auth-hardening.mjs",
     "worker": "npm --prefix backend run worker",
     "test:e2e": "node e2e/public-qr.e2e.mjs",
     "test:e2e:automation": "node e2e/automation.e2e.mjs",
