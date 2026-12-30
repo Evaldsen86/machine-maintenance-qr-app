@@ -448,7 +448,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
     if (!entryToDelete) return;
 
     const entry = timeEntries.find((e) => e.id === entryToDelete);
-    if (entry) {
+    if (entry && !apiMode) {
       try {
         await restoreInventoryForDeletedTimeEntry(entry, changeQuantity);
       } catch (error) {

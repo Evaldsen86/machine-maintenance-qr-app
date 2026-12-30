@@ -487,7 +487,7 @@ const Inventory: React.FC = () => {
           <TabsContent value="stocktake" className="mt-6">
             <InventoryStocktake
               parts={parts}
-              onApplyCount={(id, newQuantity) => { void updatePart(id, { quantity: newQuantity }); }}
+              onApplyCount={(id, newQuantity) => updatePart(id, { quantity: newQuantity })}
             />
           </TabsContent>
           <TabsContent value="movements" className="mt-6">

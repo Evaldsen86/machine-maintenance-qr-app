@@ -225,6 +225,58 @@ describeDb("Inventory API (integration)", () => {
     expect(techCreate.status).toBe(403);
   });
 
+  test("concurrent reservation releases decrement reserved quantity once", async () => {
+    const part = await createPart(A.warehouse.jwt, { quantity: 5, name: "Fiktiv reservation" });
+    const first = await api("post", `/inventory/${part.id}/reservations`, A.warehouse.jwt).send({ quantity: 2 });
+    const second = await api("post", `/inventory/${part.id}/reservations`, A.warehouse.jwt).send({ quantity: 1 });
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+
+    const [releaseA, releaseB] = await Promise.all([
+      api("post", `/inventory/reservations/${first.body.data.id}/release`, A.warehouse.jwt).send({}),
+      api("post", `/inventory/reservations/${first.body.data.id}/release`, A.admin.jwt).send({}),
+    ]);
+    const statuses = [releaseA.status, releaseB.status].sort();
+    expect(statuses[0]).toBe(200);
+    expect([404, 409]).toContain(statuses[1]);
+
+    const listed = await api("get", `/inventory/${part.id}`, A.warehouse.jwt);
+    expect(listed.body.data.quantityReserved).toBe(1);
+    expect(listed.body.data.availableQuantity).toBe(4);
+  });
+
+  test("deleting a stopped time entry returns consumed stock once", async () => {
+    const part = await createPart(A.admin.jwt, { quantity: 5, name: "Fiktiv reservedel til tid" });
+    const started = await api("post", "/time-entries/start", A.tech.jwt).send({
+      description: "Fiktiv tid med reservedel",
+    });
+    expect(started.status).toBe(201);
+    const stopped = await api("post", `/time-entries/${started.body.data.id}/stop`, A.tech.jwt).send({
+      parts: [
+        {
+          inventoryPartId: part.id,
+          name: part.name,
+          partNumber: part.partNumber,
+          quantity: 2,
+          unitPrice: part.unitPrice,
+        },
+      ],
+    });
+    expect(stopped.status).toBe(200);
+    const afterStop = await api("get", `/inventory/${part.id}`, A.admin.jwt);
+    expect(afterStop.body.data.quantity).toBe(3);
+
+    const deleted = await api("delete", `/time-entries/${started.body.data.id}`, A.tech.jwt);
+    expect(deleted.status).toBe(200);
+    const afterDelete = await api("get", `/inventory/${part.id}`, A.admin.jwt);
+    expect(afterDelete.body.data.quantity).toBe(5);
+    const returns = await prisma.stockMovement.findMany({
+      where: { inventoryPartId: part.id, type: "return" },
+    });
+    expect(returns).toHaveLength(1);
+    expect(Number(returns[0].quantityDelta)).toBe(2);
+  });
+
   test("direct sale writes a consumption movement and a sale line", async () => {
     const part = await createPart(A.warehouse.jwt, { quantity: 6, name: "Fiktiv filter" });
     const sold = await api("post", `/inventory/${part.id}/consume`, A.warehouse.jwt).send({

@@ -496,15 +496,23 @@ const createReservation = async (auth, id, body, req) => {
 const releaseReservation = async (auth, reservationId, req) => {
   requireManage(auth);
   const released = await prisma.$transaction(async (tx) => {
+    const existing = await tx.inventoryReservation.findFirst({
+      where: { id: reservationId, companyId: auth.companyId },
+    });
+    if (!existing) throw new ApiError(404, "Reservation not found");
+    await lockPart(tx, auth.companyId, existing.inventoryPartId);
     const reservation = await tx.inventoryReservation.findFirst({
       where: { id: reservationId, companyId: auth.companyId, status: "active" },
     });
     if (!reservation) throw new ApiError(404, "Reservation not found");
-    await lockPart(tx, auth.companyId, reservation.inventoryPartId);
     const part = await loadPart(auth.companyId, reservation.inventoryPartId, tx);
-    const updated = await tx.inventoryReservation.update({
-      where: { id: reservation.id },
+    const transitioned = await tx.inventoryReservation.updateMany({
+      where: { id: reservation.id, companyId: auth.companyId, status: "active" },
       data: { status: "released", releasedAt: new Date() },
+    });
+    if (transitioned.count !== 1) throw new ApiError(409, "Reservation was already released");
+    const updated = await tx.inventoryReservation.findFirst({
+      where: { id: reservation.id, companyId: auth.companyId },
     });
     await tx.inventoryPart.update({
       where: { id: part.id },

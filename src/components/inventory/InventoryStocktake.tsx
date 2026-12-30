@@ -9,7 +9,7 @@ import { toast } from '@/components/ui/use-toast';
 
 interface InventoryStocktakeProps {
   parts: InventoryPart[];
-  onApplyCount: (id: string, newQuantity: number) => void;
+  onApplyCount: (id: string, newQuantity: number) => void | Promise<void>;
 }
 
 const InventoryStocktake: React.FC<InventoryStocktakeProps> = ({ parts, onApplyCount }) => {
@@ -28,8 +28,9 @@ const InventoryStocktake: React.FC<InventoryStocktakeProps> = ({ parts, onApplyC
     return Math.floor(n);
   };
 
-  const applyAll = () => {
+  const applyAll = async () => {
     let applied = 0;
+    const remaining: Record<string, string> = { ...draft };
     for (const p of sorted) {
       const raw = draft[p.id];
       if (raw === undefined || raw.trim() === '') continue;
@@ -43,8 +44,21 @@ const InventoryStocktake: React.FC<InventoryStocktakeProps> = ({ parts, onApplyC
         return;
       }
       if (n !== p.quantity) {
-        onApplyCount(p.id, n);
-        applied++;
+        try {
+          await onApplyCount(p.id, n);
+          delete remaining[p.id];
+          applied++;
+        } catch (error) {
+          toast({
+            variant: 'destructive',
+            title: 'Optælling blev ikke gemt',
+            description: error instanceof Error ? error.message : `Kunne ikke gemme optælling for ${p.name}.`,
+          });
+          setDraft(remaining);
+          return;
+        }
+      } else {
+        delete remaining[p.id];
       }
     }
     if (applied === 0) {
@@ -52,7 +66,7 @@ const InventoryStocktake: React.FC<InventoryStocktakeProps> = ({ parts, onApplyC
       return;
     }
     toast({ title: 'Optælling gemt', description: `${applied} linje${applied !== 1 ? 'r' : ''} er opdateret.` });
-    setDraft({});
+    setDraft(remaining);
   };
 
   return (
