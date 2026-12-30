@@ -57,16 +57,22 @@ const loadCompanyUser = async (req, tx) => {
   return user;
 };
 
-const assignRole = async ({ companyId, userId, roleCode, assignedBy }) => {
-  const role = await prisma.role.findFirst({ where: { companyId, code: roleCode, deletedAt: null } });
+const assignRole = async ({ companyId, userId, roleCode, assignedBy, tx }) => {
+  const client = tx || prisma;
+  const role = await client.role.findFirst({ where: { companyId, code: roleCode, deletedAt: null } });
   if (!role) throw new ApiError(404, "Role not found");
-  const existing = await prisma.userRole.findFirst({
+  const existing = await client.userRole.findFirst({
     where: { companyId, userId, roleId: role.id, permissionId: null },
   });
   if (existing) return role;
-  await prisma.userRole.create({ data: { companyId, userId, roleId: role.id, assignedBy } });
+  await client.userRole.create({ data: { companyId, userId, roleId: role.id, assignedBy } });
   return role;
 };
+
+const auditMeta = (req) => ({
+  ipAddress: req.ip,
+  userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"].slice(0, 300) : null,
+});
 
 router.get(
   "/",
@@ -89,37 +95,47 @@ router.post(
     const { password, roleCodes = [], ...rest } = req.body;
     const passwordHash = await bcrypt.hash(password, 12);
 
-    const existing = await prisma.user.findFirst({
-      where: withTenantScope({ email: rest.email.toLowerCase(), deletedAt: null }, req),
-      select: { id: true },
-    });
-    if (existing) throw new ApiError(409, "User with this email already exists in company");
+    const created = await prisma.$transaction(async (tx) => {
+      const existing = await tx.user.findFirst({
+        where: withTenantScope({ email: rest.email.toLowerCase(), deletedAt: null }, req),
+        select: { id: true },
+      });
+      if (existing) throw new ApiError(409, "User with this email already exists in company");
 
-    const user = await prisma.user.create({
-      data: {
-        ...rest,
-        email: rest.email.toLowerCase(),
-        passwordHash,
+      const user = await tx.user.create({
+        data: {
+          ...rest,
+          email: rest.email.toLowerCase(),
+          passwordHash,
+          companyId: req.tenant.companyId,
+          mustChangePassword: true,
+        },
+      });
+
+      for (const code of [...new Set(roleCodes)]) {
+        await assignRole({
+          companyId: req.tenant.companyId,
+          userId: user.id,
+          roleCode: code,
+          assignedBy: req.auth.userId,
+          tx,
+        });
+      }
+
+      await recordAuditLog({
+        tx,
         companyId: req.tenant.companyId,
-        mustChangePassword: true,
-      },
+        actorUserId: req.auth.userId,
+        targetUserId: user.id,
+        action: "create",
+        entityType: "user",
+        entityId: user.id,
+        details: { roleCodes },
+        ...auditMeta(req),
+      });
+
+      return tx.user.findUnique({ where: { id: user.id }, include: roleInclude });
     });
-
-    for (const code of [...new Set(roleCodes)]) {
-      await assignRole({ companyId: req.tenant.companyId, userId: user.id, roleCode: code, assignedBy: req.auth.userId });
-    }
-
-    await recordAuditLog({
-      companyId: req.tenant.companyId,
-      actorUserId: req.auth.userId,
-      targetUserId: user.id,
-      action: "create",
-      entityType: "user",
-      entityId: user.id,
-      details: { roleCodes },
-    });
-
-    const created = await prisma.user.findUnique({ where: { id: user.id }, include: roleInclude });
     res.status(201).json({ success: true, data: serializeUser(created, true) });
   })
 );
@@ -129,7 +145,7 @@ router.patch(
   requireAdmin,
   validate({ params: userIdParamSchema, body: updateUserBodySchema }),
   asyncHandler(async (req, res) => {
-    const { user, updated } = await withCompanyAdminLock(req.tenant.companyId, async (tx) => {
+    const updated = await withCompanyAdminLock(req.tenant.companyId, async (tx) => {
       const user = await loadCompanyUser(req, tx);
       const nextIsAdmin =
         req.body.isCompanyAdmin === undefined
@@ -142,37 +158,42 @@ router.patch(
         nextStatus: req.body.status,
         tx,
       });
-      const updated = await tx.user.update({
+      const row = await tx.user.update({
         where: { id: user.id },
         data: req.body,
         include: roleInclude,
       });
-      return { user, updated };
+      if (req.body.status && req.body.status !== user.status && req.body.status !== "active") {
+        await revokeUserSessions(user.id, "status_change", tx);
+      } else if (req.body.isCompanyAdmin !== undefined && req.body.isCompanyAdmin !== user.isCompanyAdmin) {
+        await revokeUserSessions(user.id, "role_change", tx);
+      }
+      const action =
+        req.body.status && req.body.status !== user.status
+          ? "status_change"
+          : req.body.isCompanyAdmin !== undefined && req.body.isCompanyAdmin !== user.isCompanyAdmin
+            ? req.body.isCompanyAdmin
+              ? "assign"
+              : "unassign"
+            : "update";
+      await recordAuditLog({
+        tx,
+        companyId: req.tenant.companyId,
+        actorUserId: req.auth.userId,
+        targetUserId: user.id,
+        action,
+        entityType: action === "update" || action === "status_change" ? "user" : "user_role",
+        entityId: user.id,
+        details:
+          action === "status_change"
+            ? { from: user.status, to: req.body.status }
+            : action === "assign" || action === "unassign"
+              ? { isCompanyAdmin: req.body.isCompanyAdmin }
+              : { fields: Object.keys(req.body) },
+        ...auditMeta(req),
+      });
+      return row;
     });
-
-    if (req.body.status && req.body.status !== user.status) {
-      if (req.body.status !== "active") await revokeUserSessions(user.id, "status_change");
-      await recordAuditLog({
-        companyId: req.tenant.companyId,
-        actorUserId: req.auth.userId,
-        targetUserId: user.id,
-        action: "status_change",
-        entityType: "user",
-        entityId: user.id,
-        details: { from: user.status, to: req.body.status },
-      });
-    } else if (req.body.isCompanyAdmin !== undefined && req.body.isCompanyAdmin !== user.isCompanyAdmin) {
-      await revokeUserSessions(user.id, "role_change");
-      await recordAuditLog({
-        companyId: req.tenant.companyId,
-        actorUserId: req.auth.userId,
-        targetUserId: user.id,
-        action: req.body.isCompanyAdmin ? "assign" : "unassign",
-        entityType: "user_role",
-        entityId: user.id,
-        details: { isCompanyAdmin: req.body.isCompanyAdmin },
-      });
-    }
 
     res.json({ success: true, data: serializeUser(updated, true) });
   })
@@ -183,24 +204,29 @@ router.post(
   requireAdmin,
   validate({ params: userIdParamSchema, body: assignRoleBodySchema }),
   asyncHandler(async (req, res) => {
-    const user = await loadCompanyUser(req);
-    const role = await assignRole({
-      companyId: req.tenant.companyId,
-      userId: user.id,
-      roleCode: req.body.roleCode,
-      assignedBy: req.auth.userId,
+    const updated = await prisma.$transaction(async (tx) => {
+      const user = await loadCompanyUser(req, tx);
+      const role = await assignRole({
+        companyId: req.tenant.companyId,
+        userId: user.id,
+        roleCode: req.body.roleCode,
+        assignedBy: req.auth.userId,
+        tx,
+      });
+      await revokeUserSessions(user.id, "role_change", tx);
+      await recordAuditLog({
+        tx,
+        companyId: req.tenant.companyId,
+        actorUserId: req.auth.userId,
+        targetUserId: user.id,
+        action: "assign",
+        entityType: "user_role",
+        entityId: user.id,
+        details: { roleCode: role.code },
+        ...auditMeta(req),
+      });
+      return loadCompanyUser(req, tx);
     });
-    await revokeUserSessions(user.id, "role_change");
-    await recordAuditLog({
-      companyId: req.tenant.companyId,
-      actorUserId: req.auth.userId,
-      targetUserId: user.id,
-      action: "assign",
-      entityType: "user_role",
-      entityId: user.id,
-      details: { roleCode: role.code },
-    });
-    const updated = await loadCompanyUser(req);
     res.json({ success: true, data: serializeUser(updated, true) });
   })
 );
@@ -227,17 +253,19 @@ router.delete(
       await tx.userRole.deleteMany({
         where: { companyId: req.tenant.companyId, userId: user.id, roleId: role.id },
       });
+      await revokeUserSessions(user.id, "role_change", tx);
+      await recordAuditLog({
+        tx,
+        companyId: req.tenant.companyId,
+        actorUserId: req.auth.userId,
+        targetUserId: user.id,
+        action: "unassign",
+        entityType: "user_role",
+        entityId: user.id,
+        details: { roleCode: role.code },
+        ...auditMeta(req),
+      });
       return { user, roleCode: role.code };
-    });
-    await revokeUserSessions(user.id, "role_change");
-    await recordAuditLog({
-      companyId: req.tenant.companyId,
-      actorUserId: req.auth.userId,
-      targetUserId: user.id,
-      action: "unassign",
-      entityType: "user_role",
-      entityId: user.id,
-      details: { roleCode },
     });
     const updated = await loadCompanyUser(req);
     res.json({ success: true, data: serializeUser(updated, true) });
@@ -249,21 +277,25 @@ router.post(
   requireAdmin,
   validate({ params: userIdParamSchema, body: resetPasswordBodySchema }),
   asyncHandler(async (req, res) => {
-    const user = await loadCompanyUser(req);
     const passwordHash = await bcrypt.hash(req.body.temporaryPassword, 12);
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { passwordHash, mustChangePassword: true },
-    });
-    await revokeUserSessions(user.id, "password_reset");
-    await recordAuditLog({
-      companyId: req.tenant.companyId,
-      actorUserId: req.auth.userId,
-      targetUserId: user.id,
-      action: "update",
-      entityType: "user_password",
-      entityId: user.id,
-      details: { reason: "admin_reset" },
+    await prisma.$transaction(async (tx) => {
+      const user = await loadCompanyUser(req, tx);
+      await tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash, mustChangePassword: true },
+      });
+      await revokeUserSessions(user.id, "password_reset", tx);
+      await recordAuditLog({
+        tx,
+        companyId: req.tenant.companyId,
+        actorUserId: req.auth.userId,
+        targetUserId: user.id,
+        action: "update",
+        entityType: "user_password",
+        entityId: user.id,
+        details: { reason: "admin_reset" },
+        ...auditMeta(req),
+      });
     });
     res.json({ success: true });
   })

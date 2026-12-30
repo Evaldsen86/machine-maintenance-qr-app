@@ -954,12 +954,23 @@ const createDraftFromSale = async (auth, body, req) => {
   const item = await prisma.$transaction(async (tx) => {
     const customer = await ensureCustomer(tx, auth.companyId, body);
     if (!customer) throw new ApiError(400, "Customer is required");
-    return attachSaleBillableItem(tx, {
+    const attached = await attachSaleBillableItem(tx, {
       companyId: auth.companyId,
       saleLine: sale,
       movement,
       customerId: customer.id,
     });
+    await recordAuditLog({
+      tx,
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: "create",
+      entityType: "billable_item",
+      entityId: attached.id,
+      details: { saleLineId: sale.id },
+      ...auditCtx(req),
+    });
+    return attached;
   });
   return createDraft(
     auth,
@@ -980,15 +991,18 @@ const patchDraft = async (auth, id, body, req) => {
   const data = {};
   if (body.notes !== undefined) data.notes = body.notes;
   if (body.dueDate !== undefined) data.dueDate = body.dueDate ? new Date(`${body.dueDate}T00:00:00.000Z`) : null;
-  await prisma.invoice.update({ where: { id }, data });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "update",
-    entityType: "invoice",
-    entityId: id,
-    details: { fields: Object.keys(data) },
-    ...auditCtx(req),
+  await prisma.$transaction(async (tx) => {
+    await tx.invoice.update({ where: { id }, data });
+    await recordAuditLog({
+      tx,
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: "update",
+      entityType: "invoice",
+      entityId: id,
+      details: { fields: Object.keys(data) },
+      ...auditCtx(req),
+    });
   });
   return serializeInvoice(await loadInvoice(auth.companyId, id), auth);
 };

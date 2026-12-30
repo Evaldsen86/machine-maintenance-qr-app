@@ -155,6 +155,17 @@ const rotateRefreshToken = async ({ refreshToken, req }) => {
       where: { id: session.id },
       data: { lastUsedAt: new Date(), ...clientMeta(req) },
     });
+    const { recordAuditLog } = require("./auditLogService");
+    await recordAuditLog({
+      tx,
+      companyId: session.companyId,
+      actorUserId: session.userId,
+      action: "update",
+      entityType: "session",
+      entityId: session.id,
+      details: { reason: "refresh" },
+      ...clientMeta(req),
+    });
     return true;
   });
 

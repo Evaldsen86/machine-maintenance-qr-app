@@ -161,7 +161,8 @@ describeDb("Jobs and automation (integration)", () => {
       await worker(T, { handlers: h, clock: () => later(2) }).drain();
       expect(await getJob(a.id)).toMatchObject({ status: "dead", attempts: 2 });
       expect(await getJob(b.id)).toMatchObject({ status: "dead", attempts: 1 });
-      expect(await count("auditLog", T, { entityType: "job" })).toBe(2);
+      const jobAudits = await prisma.auditLog.findMany({ where: { companyId: T.companyId, entityType: "job" } });
+      expect(jobAudits.filter((row) => row.details?.status === "dead")).toHaveLength(2);
     });
 
     test("expired lease is recovered and the stale worker is fenced off", async () => {

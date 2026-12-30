@@ -148,7 +148,7 @@ const rotateQrCode = async (auth, id, req) => {
 };
 
 // Resolves a scanned token to the internal machine for staff of the same company.
-const resolveInternal = async (auth, qrToken) => {
+const resolveInternal = async (auth, qrToken, req) => {
   const qr = await prisma.qRCode.findFirst({
     where: {
       companyId: auth.companyId,
@@ -161,7 +161,11 @@ const resolveInternal = async (auth, qrToken) => {
   });
   if (!qr) throw new ApiError(404, "QR code not found");
   if (qr.expiresAt && qr.expiresAt <= new Date()) throw new ApiError(410, "QR code expired");
-  const updated = await prisma.qRCode.update({ where: { id: qr.id }, data: { lastScannedAt: new Date() } });
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.qRCode.update({ where: { id: qr.id }, data: { lastScannedAt: new Date() } });
+    await audit(tx, auth, req, "update", "qr_code", qr.id, qr.machineId, { scanned: true });
+    return row;
+  });
   const { publicUrl: _omitted, ...rest } = serializeQr(updated);
   return { ...rest, machine: qr.machine };
 };

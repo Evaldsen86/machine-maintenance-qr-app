@@ -186,7 +186,18 @@ const claimDueEmails = async (limit = 20, { companyId, now = new Date() } = {}) 
         lockedUntil: new Date(now.getTime() + emailLeaseMs()),
       },
     });
-    return tx.emailOutbox.findMany({ where: { id: { in: ids } }, orderBy: { scheduledAt: "asc" } });
+    const claimed = await tx.emailOutbox.findMany({ where: { id: { in: ids } }, orderBy: { scheduledAt: "asc" } });
+    for (const row of claimed) {
+      await recordAuditLog({
+        tx,
+        companyId: row.companyId,
+        action: "status_change",
+        entityType: "email_outbox",
+        entityId: row.id,
+        details: { status: "processing", attemptCount: row.attemptCount },
+      });
+    }
+    return claimed;
   });
 };
 

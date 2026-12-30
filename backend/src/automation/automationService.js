@@ -166,7 +166,11 @@ const updateRule = async (auth, id, { timezone, version, ...input }, req) => {
 const setTimezone = async (auth, timezone, req) => {
   await prisma.$transaction(async (tx) => {
     await lockCompany(tx, auth.companyId);
+    const before = await tx.company.findUnique({ where: { id: auth.companyId } });
     await applyTimezone(tx, auth, req, timezone, new Date());
+    if (before?.timezone === timezone) {
+      await audit(tx, auth, req, "update", "company", auth.companyId, { field: "timezone", unchanged: true, timezone });
+    }
   });
   return { timezone };
 };
@@ -313,12 +317,25 @@ const listNotifications = async ({ companyId, userId }, { offset = 0 } = {}) => 
   return { items, unread, hasMore: offset + items.length < unread + read };
 };
 
-const markRead = async ({ companyId, userId }, id) => {
-  const n = await prisma.notification.findFirst({ where: { companyId, userId, id } });
-  if (!n) throw new ApiError(404, "Notification not found");
-  const readAt = n.readAt || new Date();
-  if (!n.readAt) await prisma.notification.updateMany({ where: { companyId, userId, id, readAt: null }, data: { readAt } });
-  return { id, readAt };
+const markRead = async ({ companyId, userId }, id, req) => {
+  return prisma.$transaction(async (tx) => {
+    const n = await tx.notification.findFirst({ where: { companyId, userId, id } });
+    if (!n) throw new ApiError(404, "Notification not found");
+    const readAt = n.readAt || new Date();
+    if (!n.readAt) await tx.notification.updateMany({ where: { companyId, userId, id, readAt: null }, data: { readAt } });
+    await recordAuditLog({
+      tx,
+      companyId,
+      actorUserId: userId,
+      action: "update",
+      entityType: "notification",
+      entityId: id,
+      details: { read: true, alreadyRead: Boolean(n.readAt) },
+      ipAddress: req?.ip,
+      userAgent: req?.get?.("user-agent"),
+    });
+    return { id, readAt };
+  });
 };
 
 module.exports = { catalogue, listRules, createRule, updateRule, setTimezone, runNow, dryRun, listExecutions, listDeliveries, retryDelivery, getStatus, listNotifications, markRead };

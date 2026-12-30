@@ -67,9 +67,27 @@ const fireDueSchedules = async ({ now = new Date(), limit = 50, companyIds, maxA
           },
           tx
         );
-        if (job) fired += 1;
+        if (job) {
+          fired += 1;
+          await recordAuditLog({
+            tx,
+            companyId: s.companyId,
+            action: "create",
+            entityType: "job",
+            entityId: job.id,
+            details: { type: s.type, scheduleId: s.id, trigger: "schedule" },
+          });
+        }
       }
       await tx.jobSchedule.update({ where: { id }, data: { nextRunAt: plan.nextRunAt, ...(plan.fire ? { lastRunAt: now } : {}) } });
+      await recordAuditLog({
+        tx,
+        companyId: s.companyId,
+        action: "update",
+        entityType: "job_schedule",
+        entityId: id,
+        details: { fired: Boolean(plan.fire), nextRunAt: plan.nextRunAt },
+      });
     }
     return fired;
   }, { timeout: 20000 });
@@ -127,6 +145,14 @@ const completeJob = async (job, result, now = new Date()) =>
     });
     if (!count) return false;
     await closeAttempt(tx, job, "succeeded", now);
+    await recordAuditLog({
+      tx,
+      companyId: job.companyId,
+      action: "status_change",
+      entityType: "job",
+      entityId: job.id,
+      details: { type: job.type, status: "succeeded" },
+    });
     return true;
   });
 
@@ -146,9 +172,14 @@ const settleFailure = async (tx, job, err, { now, onFailure, attemptStatus }) =>
   });
   if (!count) return null;
   await closeAttempt(tx, job, attemptStatus || status, now, lastError);
-  if (dead) {
-    await recordAuditLog({ tx, companyId: job.companyId, action: "status_change", entityType: "job", entityId: job.id, details: { type: job.type, status: "dead", attempts: job.attempts, lastError } });
-  }
+  await recordAuditLog({
+    tx,
+    companyId: job.companyId,
+    action: "status_change",
+    entityType: "job",
+    entityId: job.id,
+    details: { type: job.type, status, attempts: job.attempts, lastError },
+  });
   if (onFailure) await onFailure(tx, job, { dead, lastError, now });
   return status;
 };

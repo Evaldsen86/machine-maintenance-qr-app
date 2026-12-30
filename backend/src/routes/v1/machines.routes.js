@@ -18,6 +18,7 @@ const { replaceEquipment } = require("../../services/machineEquipmentService");
 const publicQrService = require("../../services/publicQrService");
 const { serializeMachine, machineInclude } = require("../../utils/machineSerialize");
 const { capabilitiesFor } = require("../../utils/accessControl");
+const { recordAuditLog } = require("../../services/auditLogService");
 
 const router = express.Router();
 
@@ -114,6 +115,18 @@ router.post(
       if (equipment) {
         await replaceEquipment(tx, { companyId: req.tenant.companyId, machineId: machine.id, equipment });
       }
+      await recordAuditLog({
+        tx,
+        companyId: req.tenant.companyId,
+        actorUserId: req.auth.userId,
+        action: "create",
+        entityType: "machine",
+        entityId: machine.id,
+        machineId: machine.id,
+        details: { serialNumber: machine.serialNumber },
+        ipAddress: req.ip,
+        userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"].slice(0, 300) : null,
+      });
       return machine;
     });
 
@@ -157,6 +170,18 @@ router.patch(
       if (equipment) {
         await replaceEquipment(tx, { companyId: req.tenant.companyId, machineId: req.params.id, equipment });
       }
+      await recordAuditLog({
+        tx,
+        companyId: req.tenant.companyId,
+        actorUserId: req.auth.userId,
+        action: "update",
+        entityType: "machine",
+        entityId: req.params.id,
+        machineId: req.params.id,
+        details: { fields: Object.keys(req.body) },
+        ipAddress: req.ip,
+        userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"].slice(0, 300) : null,
+      });
     });
 
     const machine = await loadMachine(req, req.params.id);
@@ -175,17 +200,29 @@ router.delete(
     });
     if (!existing) throw new ApiError(404, "Machine not found");
 
-    await prisma.$transaction([
-      prisma.machine.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } }),
-      prisma.machineEquipment.updateMany({
+    await prisma.$transaction(async (tx) => {
+      await tx.machine.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
+      await tx.machineEquipment.updateMany({
         where: withTenantScope({ machineId: req.params.id, deletedAt: null }, req),
         data: { deletedAt: new Date() },
-      }),
-      prisma.qRCode.updateMany({
+      });
+      await tx.qRCode.updateMany({
         where: withTenantScope({ machineId: req.params.id, status: "active" }, req),
         data: { status: "revoked", revokedAt: new Date() },
-      }),
-    ]);
+      });
+      await recordAuditLog({
+        tx,
+        companyId: req.tenant.companyId,
+        actorUserId: req.auth.userId,
+        action: "delete",
+        entityType: "machine",
+        entityId: req.params.id,
+        machineId: req.params.id,
+        details: { soft: true },
+        ipAddress: req.ip,
+        userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"].slice(0, 300) : null,
+      });
+    });
     res.status(204).send();
   })
 );

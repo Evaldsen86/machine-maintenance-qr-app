@@ -27,6 +27,20 @@ const requireTaskWrite = (auth) => {
   if (!canWriteTasks(auth)) throw new ApiError(403, "Insufficient permission");
 };
 
+const reqMeta = (req) => ({
+  ipAddress: req?.ip,
+  userAgent: typeof req?.headers?.["user-agent"] === "string" ? req.headers["user-agent"].slice(0, 300) : null,
+});
+
+const writeAudit = (tx, auth, req, fields) =>
+  recordAuditLog({
+    tx,
+    companyId: auth.companyId,
+    actorUserId: auth.userId,
+    ...fields,
+    ...reqMeta(req),
+  });
+
 const blankToNull = (value) => {
   if (value === undefined) return undefined;
   if (value === null) return null;
@@ -208,30 +222,25 @@ const getCustomer = async (auth, id) => {
 
 const createCustomer = async (auth, body, req) => {
   requireManage(auth);
-  const created = await prisma.customer.create({
-    data: {
-      companyId: auth.companyId,
-      name: body.name.trim(),
-      email: blankToNull(body.email),
-      phone: blankToNull(body.phone),
-      externalRef: blankToNull(body.externalRef),
-      registrationNo: blankToNull(body.registrationNo),
-      addressLine1: blankToNull(body.addressLine1),
-      addressLine2: blankToNull(body.addressLine2),
-      city: blankToNull(body.city),
-      postalCode: blankToNull(body.postalCode),
-      country: blankToNull(body.country),
-      status: body.status || "active",
-    },
-  });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "create",
-    entityType: "customer",
-    entityId: created.id,
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+  const created = await prisma.$transaction(async (tx) => {
+    const row = await tx.customer.create({
+      data: {
+        companyId: auth.companyId,
+        name: body.name.trim(),
+        email: blankToNull(body.email),
+        phone: blankToNull(body.phone),
+        externalRef: blankToNull(body.externalRef),
+        registrationNo: blankToNull(body.registrationNo),
+        addressLine1: blankToNull(body.addressLine1),
+        addressLine2: blankToNull(body.addressLine2),
+        city: blankToNull(body.city),
+        postalCode: blankToNull(body.postalCode),
+        country: blankToNull(body.country),
+        status: body.status || "active",
+      },
+    });
+    await writeAudit(tx, auth, req, { action: "create", entityType: "customer", entityId: row.id });
+    return row;
   });
   return serializeCustomer(created);
 };
@@ -246,15 +255,10 @@ const updateCustomer = async (auth, id, body, req) => {
     if (body[key] !== undefined) data[key] = blankToNull(body[key]);
   }
   if (body.status !== undefined) data.status = body.status;
-  const updated = await prisma.customer.update({ where: { id }, data });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "update",
-    entityType: "customer",
-    entityId: id,
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.customer.update({ where: { id }, data });
+    await writeAudit(tx, auth, req, { action: "update", entityType: "customer", entityId: id });
+    return row;
   });
   return serializeCustomer(updated);
 };
@@ -272,15 +276,9 @@ const deleteCustomer = async (auth, id, req) => {
     select: { id: true },
   });
   if (linked || project) throw new ApiError(409, "Customer is linked to a project or work order");
-  await prisma.customer.update({ where: { id }, data: { deletedAt: new Date(), status: "inactive" } });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "delete",
-    entityType: "customer",
-    entityId: id,
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+  await prisma.$transaction(async (tx) => {
+    await tx.customer.update({ where: { id }, data: { deletedAt: new Date(), status: "inactive" } });
+    await writeAudit(tx, auth, req, { action: "delete", entityType: "customer", entityId: id });
   });
 };
 
@@ -314,8 +312,9 @@ const createProject = async (auth, body, req) => {
   }
   const created = await prisma.$transaction(async (tx) => {
     const number = body.number?.trim() || (await nextNumber(tx, auth.companyId, "project", "P-"));
+    let row;
     try {
-      return await tx.project.create({
+      row = await tx.project.create({
         data: {
           companyId: auth.companyId,
           number,
@@ -332,15 +331,8 @@ const createProject = async (auth, body, req) => {
       if (err.code === "P2002") throw new ApiError(409, "Project number already exists");
       throw err;
     }
-  });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "create",
-    entityType: "project",
-    entityId: created.id,
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+    await writeAudit(tx, auth, req, { action: "create", entityType: "project", entityId: row.id });
+    return row;
   });
   return serializeProject(created);
 };
@@ -372,19 +364,14 @@ const updateProject = async (auth, id, body, req) => {
     data.completedAt = body.status === "completed" ? existing.completedAt || new Date() : null;
   }
   try {
-    const updated = await prisma.project.update({
-      where: { id },
-      data,
-      include: { customer: true, manager: true },
-    });
-    await recordAuditLog({
-      companyId: auth.companyId,
-      actorUserId: auth.userId,
-      action: "update",
-      entityType: "project",
-      entityId: id,
-      ipAddress: req?.ip,
-      userAgent: req?.headers?.["user-agent"],
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.project.update({
+        where: { id },
+        data,
+        include: { customer: true, manager: true },
+      });
+      await writeAudit(tx, auth, req, { action: "update", entityType: "project", entityId: id });
+      return row;
     });
     return serializeProject(updated);
   } catch (err) {
@@ -397,15 +384,9 @@ const deleteProject = async (auth, id, req) => {
   requireManage(auth);
   const existing = await loadProject(auth.companyId, id);
   if (!existing) throw new ApiError(404, "Project not found");
-  await prisma.project.update({ where: { id }, data: { deletedAt: new Date() } });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "delete",
-    entityType: "project",
-    entityId: id,
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+  await prisma.$transaction(async (tx) => {
+    await tx.project.update({ where: { id }, data: { deletedAt: new Date() } });
+    await writeAudit(tx, auth, req, { action: "delete", entityType: "project", entityId: id });
   });
 };
 
@@ -463,8 +444,9 @@ const createWorkOrder = async (auth, body, req) => {
   const created = await prisma.$transaction(async (tx) => {
     const number = body.number?.trim() || (await nextNumber(tx, auth.companyId, "work_order", "WO-"));
     const status = body.status || "open";
+    let row;
     try {
-      return await tx.workOrder.create({
+      row = await tx.workOrder.create({
         data: {
           companyId: auth.companyId,
           number,
@@ -479,15 +461,8 @@ const createWorkOrder = async (auth, body, req) => {
       if (err.code === "P2002") throw new ApiError(409, "Work order number already exists");
       throw err;
     }
-  });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "create",
-    entityType: "work_order",
-    entityId: created.id,
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+    await writeAudit(tx, auth, req, { action: "create", entityType: "work_order", entityId: row.id });
+    return row;
   });
   return serializeWorkOrder(created);
 };
@@ -506,19 +481,18 @@ const updateWorkOrder = async (auth, id, body, req) => {
   if (body.title !== undefined) data.title = body.title.trim();
   if (body.number !== undefined) data.number = body.number.trim();
   try {
-    const updated = await prisma.workOrder.update({
-      where: { id },
-      data,
-      include: workOrderInclude,
-    });
-    await recordAuditLog({
-      companyId: auth.companyId,
-      actorUserId: auth.userId,
-      action: body.status === "completed" ? "status_change" : "update",
-      entityType: "work_order",
-      entityId: id,
-      ipAddress: req?.ip,
-      userAgent: req?.headers?.["user-agent"],
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.workOrder.update({
+        where: { id },
+        data,
+        include: workOrderInclude,
+      });
+      await writeAudit(tx, auth, req, {
+        action: body.status === "completed" ? "status_change" : "update",
+        entityType: "work_order",
+        entityId: id,
+      });
+      return row;
     });
     return serializeWorkOrder(updated);
   } catch (err) {
@@ -531,18 +505,10 @@ const deleteWorkOrder = async (auth, id, req) => {
   requireManage(auth);
   const existing = await loadWorkOrder(auth.companyId, id);
   if (!existing) throw new ApiError(404, "Work order not found");
-  await prisma.$transaction([
-    prisma.task.updateMany({ where: { companyId: auth.companyId, workOrderId: id }, data: { workOrderId: null } }),
-    prisma.workOrder.update({ where: { id }, data: { deletedAt: new Date() } }),
-  ]);
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "delete",
-    entityType: "work_order",
-    entityId: id,
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+  await prisma.$transaction(async (tx) => {
+    await tx.task.updateMany({ where: { companyId: auth.companyId, workOrderId: id }, data: { workOrderId: null } });
+    await tx.workOrder.update({ where: { id }, data: { deletedAt: new Date() } });
+    await writeAudit(tx, auth, req, { action: "delete", entityType: "work_order", entityId: id });
   });
 };
 
@@ -555,22 +521,21 @@ const attachTaskToWorkOrder = async (auth, workOrderId, taskId, req) => {
   if (workOrder.machineId && task.machineId !== workOrder.machineId) {
     throw new ApiError(400, "Task belongs to a different machine");
   }
-  const updated = await prisma.task.update({
-    where: { id: taskId },
-    data: { workOrderId },
-    include: taskInclude,
-  });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "assign",
-    entityType: "task",
-    entityId: taskId,
-    taskId,
-    machineId: task.machineId,
-    details: { workOrderId },
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.task.update({
+      where: { id: taskId },
+      data: { workOrderId },
+      include: taskInclude,
+    });
+    await writeAudit(tx, auth, req, {
+      action: "assign",
+      entityType: "task",
+      entityId: taskId,
+      taskId,
+      machineId: task.machineId,
+      details: { workOrderId },
+    });
+    return row;
   });
   return serializeTask(updated);
 };
@@ -635,18 +600,15 @@ const createTask = async (auth, body, req) => {
       assignedToIds,
       actorUserId: auth.userId,
     });
-    return loadTask(auth.companyId, task.id, tx);
-  });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "create",
-    entityType: "task",
-    entityId: created.id,
-    taskId: created.id,
-    machineId: created.machineId,
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+    const loaded = await loadTask(auth.companyId, task.id, tx);
+    await writeAudit(tx, auth, req, {
+      action: "create",
+      entityType: "task",
+      entityId: loaded.id,
+      taskId: loaded.id,
+      machineId: loaded.machineId,
+    });
+    return loaded;
   });
   return serializeTask(created);
 };
@@ -715,18 +677,15 @@ const updateTask = async (auth, id, body, req) => {
         actorUserId: auth.userId,
       });
     }
-    return loadTask(auth.companyId, id, tx);
-  });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: body.status ? "status_change" : "update",
-    entityType: "task",
-    entityId: id,
-    taskId: id,
-    machineId: updated.machineId,
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+    const loaded = await loadTask(auth.companyId, id, tx);
+    await writeAudit(tx, auth, req, {
+      action: body.status ? "status_change" : "update",
+      entityType: "task",
+      entityId: id,
+      taskId: id,
+      machineId: loaded.machineId,
+    });
+    return loaded;
   });
   return serializeTask(updated);
 };
@@ -735,17 +694,15 @@ const deleteTask = async (auth, id, req) => {
   requireTaskWrite(auth);
   const existing = await loadTask(auth.companyId, id);
   if (!existing) throw new ApiError(404, "Task not found");
-  await prisma.task.update({ where: { id }, data: { deletedAt: new Date() } });
-  await recordAuditLog({
-    companyId: auth.companyId,
-    actorUserId: auth.userId,
-    action: "delete",
-    entityType: "task",
-    entityId: id,
-    taskId: id,
-    machineId: existing.machineId,
-    ipAddress: req?.ip,
-    userAgent: req?.headers?.["user-agent"],
+  await prisma.$transaction(async (tx) => {
+    await tx.task.update({ where: { id }, data: { deletedAt: new Date() } });
+    await writeAudit(tx, auth, req, {
+      action: "delete",
+      entityType: "task",
+      entityId: id,
+      taskId: id,
+      machineId: existing.machineId,
+    });
   });
 };
 
