@@ -5,6 +5,7 @@ import { toast } from "@/components/ui/use-toast";
 import { isApiConfigured } from '@/lib/apiClient';
 import { api } from '@/lib/publicQr';
 import { ApiMachine, mapApiMachine, persistableMachinePatch, toApiMachineBody } from '@/lib/mapApiMachine';
+import { ApiTask, isServerId, mapApiTask, toApiTaskBody } from '@/lib/mapApiTask';
 import { useAuth } from '@/hooks/useAuth';
 
 const LOCAL_STORAGE_KEY = 'dashboard_machines';
@@ -105,40 +106,77 @@ export const useMachines = () => {
     }
   }, [apiMode, machines, reloadFromApi, saveMachines]);
 
-  const updateTask = useCallback((machineId: string, taskId: string, taskUpdates: any) => {
-    if (apiMode) return;
-    setMachines(prevMachines => {
-      const updatedMachines = prevMachines.map(machine => {
-        if (machine.id === machineId) {
-          return {
-            ...machine,
-            tasks: machine.tasks?.map(task => 
-              task.id === taskId ? { ...task, ...taskUpdates } : task
-            ) || []
-          };
-        }
-        return machine;
+  const replaceTask = (machineId: string, task: Task) => {
+    setMachines((prevMachines) => prevMachines.map((machine) => {
+      if (machine.id !== machineId) return machine;
+      const exists = (machine.tasks || []).some((row) => row.id === task.id);
+      return {
+        ...machine,
+        tasks: exists
+          ? (machine.tasks || []).map((row) => (row.id === task.id ? { ...row, ...task } : row))
+          : [task, ...(machine.tasks || [])],
+      };
+    }));
+  };
+
+  const updateTask = useCallback(async (machineId: string, taskId: string, taskUpdates: any) => {
+    if (!apiMode) {
+      setMachines(prevMachines => {
+        const updatedMachines = prevMachines.map(machine => {
+          if (machine.id === machineId) {
+            return {
+              ...machine,
+              tasks: machine.tasks?.map(task => 
+                task.id === taskId ? { ...task, ...taskUpdates } : task
+              ) || []
+            };
+          }
+          return machine;
+        });
+        saveMachines(updatedMachines);
+        return updatedMachines;
       });
-      saveMachines(updatedMachines);
-      return updatedMachines;
-    });
+      return true;
+    }
+    if (!isServerId(taskId)) {
+      toast({ variant: "destructive", title: "Ændringen blev ikke gemt", description: "Opgaven findes ikke på serveren." });
+      return false;
+    }
+    try {
+      const saved = mapApiTask(await api<ApiTask>(`/tasks/${taskId}`, 'PATCH', toApiTaskBody(taskUpdates, machineId)));
+      replaceTask(machineId, saved);
+      return true;
+    } catch {
+      toast({ variant: "destructive", title: "Ændringen blev ikke gemt", description: "Opgaven blev ikke gemt på serveren." });
+      return false;
+    }
   }, [apiMode, saveMachines]);
 
-  const addTask = useCallback((machineId: string, task: Task) => {
-    if (apiMode) return;
-    setMachines(prevMachines => {
-      const updatedMachines = prevMachines.map(machine => {
-        if (machine.id === machineId) {
-          return {
-            ...machine,
-            tasks: [task, ...(machine.tasks || [])]
-          };
-        }
-        return machine;
+  const addTask = useCallback(async (machineId: string, task: Task) => {
+    if (!apiMode) {
+      setMachines(prevMachines => {
+        const updatedMachines = prevMachines.map(machine => {
+          if (machine.id === machineId) {
+            return {
+              ...machine,
+              tasks: [task, ...(machine.tasks || [])]
+            };
+          }
+          return machine;
+        });
+        saveMachines(updatedMachines);
+        return updatedMachines;
       });
-      saveMachines(updatedMachines);
-      return updatedMachines;
-    });
+      return task;
+    }
+    try {
+      const saved = mapApiTask(await api<ApiTask>('/tasks', 'POST', toApiTaskBody(task, machineId)));
+      replaceTask(machineId, saved);
+      return saved;
+    } catch {
+      toast({ variant: "destructive", title: "Opgaven blev ikke gemt", description: "Opgaven blev ikke gemt på serveren." });
+      return null;
+    }
   }, [apiMode, saveMachines]);
 
   const addMachine = useCallback(async (newMachine: Machine) => {

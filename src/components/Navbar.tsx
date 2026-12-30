@@ -32,7 +32,8 @@ import {
   Package,
   Archive,
   Clock,
-  Zap
+  Zap,
+  Users
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { canRegisterTime as demoCanRegisterTime, canAccessInventory as demoCanAccessInventory, canAccessInvoices as demoCanAccessInvoices } from '@/utils/rolePermissions';
@@ -131,6 +132,19 @@ const Navbar: React.FC = () => {
                     >
                       <Home className="h-4 w-4" />
                       {homeLabel}
+                    </Link>
+                  </SheetClose>
+                  <SheetClose asChild>
+                    <Link
+                      to="/kunder"
+                      className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm ${
+                        isActive('/kunder')
+                          ? 'bg-primary text-primary-foreground'
+                          : 'hover:bg-secondary'
+                      }`}
+                    >
+                      <Users className="h-4 w-4" />
+                      Kunder
                     </Link>
                   </SheetClose>
                   <SheetClose asChild>
@@ -280,6 +294,14 @@ const Navbar: React.FC = () => {
                   }`}
                 >
                   {homeLabel}
+                </Link>
+                <Link
+                  to="/kunder"
+                  className={`text-sm font-medium transition-colors hover:text-primary ${
+                    isActive('/kunder') ? 'text-primary' : 'text-muted-foreground'
+                  }`}
+                >
+                  Kunder
                 </Link>
                 <Button 
                   variant="ghost" 

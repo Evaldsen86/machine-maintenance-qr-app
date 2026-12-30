@@ -22,7 +22,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { toast } from "@/hooks/use-toast";
 import { CalendarIcon, ClipboardList } from "lucide-react";
 import { EquipmentType, Task, TaskPriority } from '@/types';
 import { useAuth } from '@/hooks/useAuth';
@@ -48,7 +47,7 @@ export type TaskFormValues = z.infer<typeof taskFormSchema>;
 
 interface TaskFormProps {
   machineId: string;
-  onSubmit: (data: Task) => void;
+  onSubmit: (data: Task) => void | boolean | Promise<void | boolean>;
 }
 
 const TaskForm: React.FC<TaskFormProps> = ({
@@ -71,7 +70,7 @@ const TaskForm: React.FC<TaskFormProps> = ({
     },
   });
 
-  const handleSubmit = (values: TaskFormValues) => {
+  const handleSubmit = async (values: TaskFormValues) => {
     const id = `task-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
     const newTask: Task = {
       id,
@@ -84,10 +83,9 @@ const TaskForm: React.FC<TaskFormProps> = ({
       assignedTo: values.assignedTo || undefined,
     };
     
-    // Call the parent onSubmit function with the task
-    onSubmit(newTask);
-    
-    // Reset the form
+    const saved = await onSubmit(newTask);
+    if (saved === false) return;
+
     form.reset({
       title: "",
       description: "",
@@ -96,12 +94,6 @@ const TaskForm: React.FC<TaskFormProps> = ({
       assignedTo: user?.id || "",
       status: "ready-for-repair",
       priority: "medium",
-    });
-    
-    // Show success toast
-    toast({
-      title: "Opgave oprettet",
-      description: "Den nye opgave er blevet tilføjet.",
     });
   };
 

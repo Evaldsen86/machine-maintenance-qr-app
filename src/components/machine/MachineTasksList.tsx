@@ -26,8 +26,8 @@ import { formatTaskAssignees } from '@/utils/taskAssignees';
 
 interface MachineTasksListProps {
   machine: Machine;
-  onTaskUpdate: (task: Task) => boolean | void;
-  onTaskSubmit?: (task: Task) => void;
+  onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
+  onTaskSubmit?: (task: Task) => void | boolean | Promise<void | boolean>;
 }
 
 const MachineTasksList: React.FC<MachineTasksListProps> = ({ machine, onTaskUpdate, onTaskSubmit }) => {
@@ -71,21 +71,22 @@ const MachineTasksList: React.FC<MachineTasksListProps> = ({ machine, onTaskUpda
     setShowTaskDialog(true);
   };
 
-  const handleTaskUpdate = (updatedTask: Task) => {
-    if (onTaskUpdate(updatedTask) === false) return false;
+  const handleTaskUpdate = async (updatedTask: Task) => {
+    if ((await onTaskUpdate(updatedTask)) === false) return false;
     setSelectedTask(updatedTask);
     return true;
   };
 
-  const handleTaskSubmit = (newTask: Task) => {
+  const handleTaskSubmit = async (newTask: Task) => {
     if (onTaskSubmit) {
-      onTaskSubmit(newTask);
+      if ((await onTaskSubmit(newTask)) === false) return false;
       setShowTaskForm(false);
       toast({
         title: "Opgave oprettet",
         description: `${newTask.title} er blevet oprettet.`,
       });
     }
+    return true;
   };
 
   if (tasks.length === 0) {

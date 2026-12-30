@@ -22,14 +22,15 @@ interface MachineDetailTabsProps {
   oils: OilType[];
   onServiceSubmit: (data: any) => void;
   onLubricationSubmit: (data: any) => void;
-  onTaskSubmit: (task: Task) => void;
-  onTaskComplete: (taskId: string, completedBy: string) => void;
-  onTaskUpdate: (task: Task) => void;
+  onTaskSubmit: (task: Task) => void | boolean | Promise<void | boolean>;
+  onTaskComplete: (taskId: string, completedBy: string) => void | Promise<void>;
+  onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
   onDocumentAdd: (document: Document) => void;
   onDocumentsAdd?: (documents: Document[]) => void;
   onDocumentUpdate: (document: Document) => void;
   onOilAdd: (oilData: OilType) => void;
   writesDisabled?: boolean;
+  taskWritesDisabled?: boolean;
 }
 
 const MachineDetailTabs: React.FC<MachineDetailTabsProps> = ({
@@ -51,6 +52,7 @@ const MachineDetailTabs: React.FC<MachineDetailTabsProps> = ({
   onDocumentUpdate,
   onOilAdd,
   writesDisabled = false,
+  taskWritesDisabled = false,
 }) => {
   const { 
     isAuthenticated, 
@@ -66,7 +68,7 @@ const MachineDetailTabs: React.FC<MachineDetailTabsProps> = ({
     <div className="mt-8">
       {writesDisabled && (
         <p className="mb-4 rounded-md border border-border bg-muted px-3 py-2 text-sm" data-testid="api-records-unavailable">
-          Service, smøring, opgaver, dokumenter og olier gemmes ikke på serveren endnu. Disse registreringer bliver ikke gemt.
+          Service, smøring, dokumenter og olier gemmes ikke på serveren endnu. Disse registreringer bliver ikke gemt.
         </p>
       )}
       <Tabs defaultValue="service" className="space-y-8">
@@ -103,9 +105,9 @@ const MachineDetailTabs: React.FC<MachineDetailTabsProps> = ({
             machine={machine}
             onServiceSubmit={writesDisabled ? undefined : onServiceSubmit}
             onLubricationSubmit={writesDisabled ? undefined : onLubricationSubmit}
-            onTaskSubmit={writesDisabled ? undefined : onTaskSubmit}
-            onTaskComplete={writesDisabled ? undefined : onTaskComplete}
-            onTaskUpdate={writesDisabled ? undefined : onTaskUpdate}
+            onTaskSubmit={taskWritesDisabled ? undefined : onTaskSubmit}
+            onTaskComplete={taskWritesDisabled ? undefined : onTaskComplete}
+            onTaskUpdate={taskWritesDisabled ? undefined : onTaskUpdate}
           />
           
           {canMarkLubrication() && !writesDisabled && (
@@ -119,8 +121,8 @@ const MachineDetailTabs: React.FC<MachineDetailTabsProps> = ({
         <TabsContent value="tasks" className="space-y-8 animate-fade-in">
           <MachineTasksList 
             machine={machine}
-            onTaskUpdate={writesDisabled ? () => false : onTaskUpdate}
-            onTaskSubmit={writesDisabled ? undefined : onTaskSubmit}
+            onTaskUpdate={taskWritesDisabled ? () => false : onTaskUpdate}
+            onTaskSubmit={taskWritesDisabled ? undefined : onTaskSubmit}
           />
         </TabsContent>
         

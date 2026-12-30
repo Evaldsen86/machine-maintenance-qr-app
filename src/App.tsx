@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from './hooks/useAuth';
 import Index from "./pages/Index";
 import Dashboard from "./pages/Dashboard";
 import MachineDetail from "./pages/MachineDetail";
+import CustomersWorkOrders from "./pages/CustomersWorkOrders";
 import Profile from "./pages/Profile";
 import NotFound from "./pages/NotFound";
 import Settings from "./pages/Settings";
@@ -83,6 +84,7 @@ const ServerRoutes = () => {
     <Routes>
       <Route path="/" element={<Index />} />
       <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+      <Route path="/kunder" element={<ProtectedRoute><CustomersWorkOrders /></ProtectedRoute>} />
       <Route path="/machine/:id" element={<ProtectedRoute><MachineDetail /></ProtectedRoute>} />
       <Route path="/add-machine" element={
         <RoleRoute allowed={hasPermission('admin') || Boolean(user?.capabilities?.manageMachines)}>
@@ -120,6 +122,11 @@ const DemoRoutes = () => (
       <Route path="/dashboard" element={
         <ProtectedRoute>
           <Dashboard />
+        </ProtectedRoute>
+      } />
+      <Route path="/kunder" element={
+        <ProtectedRoute>
+          <CustomersWorkOrders />
         </ProtectedRoute>
       } />
       <Route path="/machine/:id" element={

@@ -38,7 +38,7 @@ interface TaskDialogProps {
   machine: Machine;
   isOpen: boolean;
   onClose: () => void;
-  onTaskUpdate: (task: Task) => boolean | void;
+  onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
   onTimeEntryUpdate?: (entry: any) => void;
 }
 
@@ -111,7 +111,7 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
     return user?.name || userId;
   };
 
-  const handleAssignToMe = () => {
+  const handleAssignToMe = async () => {
     const uid = user?.id || user?.name || '';
     const updated = addAssigneeToTask(currentTask, uid);
     if (!updated) {
@@ -128,7 +128,7 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
       ...updated,
       status: currentTask.status === 'in-progress' ? 'in-progress' : 'pending',
     };
-    if (onTaskUpdate(nextTask) === false) return;
+    if ((await onTaskUpdate(nextTask)) === false) return;
     setCurrentTask(nextTask);
     setSelectedAssigneeIds(getTaskAssigneeIds(nextTask));
 
@@ -140,7 +140,7 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
 
   // Start work is handled by TaskWorkflow component directly
 
-  const handleSaveChanges = () => {
+  const handleSaveChanges = async () => {
     const { assignedTo: nextTo, assignedToIds: nextIds } = assigneesPayloadFromIds(selectedAssigneeIds);
     const updatedTask: Task = {
       ...currentTask,
@@ -151,7 +151,7 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
       hourlyRate,
       estimatedHours
     };
-    if (onTaskUpdate(updatedTask) === false) return;
+    if ((await onTaskUpdate(updatedTask)) === false) return;
     setCurrentTask(updatedTask);
     setIsEditing(false);
     
@@ -417,8 +417,8 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
           <TaskWorkflow
             task={currentTask}
             machine={machine}
-            onTaskUpdate={(updatedTask) => {
-              if (onTaskUpdate(updatedTask) === false) return false;
+            onTaskUpdate={async (updatedTask) => {
+              if ((await onTaskUpdate(updatedTask)) === false) return false;
               setCurrentTask(updatedTask);
               return true;
             }}

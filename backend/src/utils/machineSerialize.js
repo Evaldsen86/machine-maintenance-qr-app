@@ -1,3 +1,5 @@
+const { serializeTask, taskInclude } = require("./taskSerialize");
+
 const asNumber = (value) => {
   if (value === null || value === undefined || value === "") return null;
   const n = Number(value);
@@ -58,6 +60,7 @@ const serializeMachine = (machine) => {
     createdAt: machine.createdAt,
     updatedAt: machine.updatedAt,
     equipment: (machine.equipment || []).map(serializeEquipment),
+    tasks: (machine.tasks || []).map(serializeTask),
     qrCode: publicUrl,
     publicUrl,
   };
@@ -70,6 +73,11 @@ const machineInclude = {
   },
   qrCodes: {
     where: { deletedAt: null, status: "active" },
+    orderBy: { createdAt: "desc" },
+  },
+  tasks: {
+    where: { deletedAt: null },
+    include: taskInclude,
     orderBy: { createdAt: "desc" },
   },
 };

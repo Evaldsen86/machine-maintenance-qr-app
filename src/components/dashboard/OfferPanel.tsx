@@ -19,7 +19,8 @@ import { Offer, OfferItem, OfferPart, OfferStatus, Task } from '@/types';
 import { Badge } from "@/components/ui/badge";
 import { Trash2, Edit, Plus, Truck, Package, FileText, PlayCircle, Printer, Download } from 'lucide-react';
 import { useMachines } from '@/hooks/useMachines';
-import { refuseUnsavedApiTaskWrite } from '@/lib/apiTaskWrite';
+import { isApiConfigured } from '@/lib/apiClient';
+import { saveCustomer, listCustomers, saveProject, saveWorkOrder } from '@/lib/workshopStore';
 import { useInventory } from '@/hooks/useInventory';
 import { useInvoices } from '@/hooks/useInvoices';
 import { InvoiceItem } from '@/types';
@@ -68,7 +69,7 @@ const migrateOffer = (offer: Offer): Offer => {
 };
 
 interface OfferPanelProps {
-  addTask?: (machineId: string, task: Task) => void;
+  addTask?: (machineId: string, task: Task) => Promise<Task | null | void> | Task | null | void;
 }
 
 const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
@@ -321,8 +322,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     setShowCreateProjectDialog(true);
   };
 
-  const createProjectFromOffer = (offerOrNull: Offer | null, selectedMachineId: string) => {
-    if (refuseUnsavedApiTaskWrite()) return;
+  const createProjectFromOffer = async (offerOrNull: Offer | null, selectedMachineId: string) => {
     const source = offerOrNull ?? offerToConvert;
     if (!source) return;
     const offer = migrateOffer(source);
@@ -336,6 +336,29 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     const hourlyRate = 750;
     const estimatedHours = itemsTotal > 0 ? Math.max(1, Math.round(itemsTotal / hourlyRate)) : 2;
 
+    let customerId: string | undefined;
+    let workOrderId: string | undefined;
+    if (isApiConfigured()) {
+      try {
+        const customers = await listCustomers();
+        const existing = customers.find((row) => row.name.toLowerCase() === offer.customerName.trim().toLowerCase());
+        const customer = existing || await saveCustomer({ name: offer.customerName.trim() });
+        customerId = customer.id;
+        const project = await saveProject({ name: offer.title, customerId: customer.id });
+        const workOrder = await saveWorkOrder({
+          title: offer.title,
+          customerId: customer.id,
+          projectId: project.id,
+          machineId: machine.id,
+          billingMode: 'time_and_material',
+        });
+        workOrderId = workOrder.id;
+      } catch {
+        toast({ variant: "destructive", title: "Projektet blev ikke gemt", description: "Kunden eller arbejdsordren blev ikke gemt på serveren." });
+        return;
+      }
+    }
+
     const newTask: Task = {
       id: `task-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
       title: offer.title,
@@ -343,14 +366,20 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
       dueDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
       status: 'pending',
       equipmentType: (machine.equipment?.[0]?.type as Task['equipmentType']) || 'truck',
+      customerId,
       customerName: offer.customerName,
       hourlyRate,
       estimatedHours,
       offerId: offer.id,
+      workOrderId,
     };
 
-    addTask(machine.id, newTask);
-    setOffers(prev => prev.map(o => o.id === offer.id ? { ...o, taskId: newTask.id } : o));
+    const saved = await addTask(machine.id, newTask);
+    if (!saved) {
+      toast({ variant: "destructive", title: "Projektet blev ikke gemt", description: "Opgaven blev ikke gemt på serveren." });
+      return;
+    }
+    setOffers(prev => prev.map(o => o.id === offer.id ? { ...o, taskId: (saved as Task).id || newTask.id } : o));
     setShowCreateProjectDialog(false);
     setOfferToConvert(null);
     setSelectedMachineForProject('');
