@@ -41,6 +41,7 @@ import InventorySalesPeriod from '@/components/inventory/InventorySalesPeriod';
 import InventoryDirectSale from '@/components/inventory/InventoryDirectSale';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import InventoryImport from '@/components/inventory/InventoryImport';
+import { parseDanishNumber } from '@/utils/danishNumber';
 
 const Inventory: React.FC = () => {
   const {
@@ -65,8 +66,8 @@ const Inventory: React.FC = () => {
   const [editingPart, setEditingPart] = useState<InventoryPart | null>(null);
   const [name, setName] = useState('');
   const [partNumber, setPartNumber] = useState('');
-  const [quantity, setQuantity] = useState(0);
-  const [minQuantity, setMinQuantity] = useState(0);
+  const [quantity, setQuantity] = useState('0');
+  const [minQuantity, setMinQuantity] = useState('0');
   const [unit, setUnit] = useState('stk');
   const [purchasePrice, setPurchasePrice] = useState(0);
   const [marginPercent, setMarginPercent] = useState(0);
@@ -90,8 +91,8 @@ const Inventory: React.FC = () => {
   const resetForm = () => {
     setName('');
     setPartNumber('');
-    setQuantity(0);
-    setMinQuantity(0);
+    setQuantity('0');
+    setMinQuantity('0');
     setUnit('stk');
     setPurchasePrice(0);
     setMarginPercent(0);
@@ -111,8 +112,8 @@ const Inventory: React.FC = () => {
     setEditingPart(part);
     setName(part.name);
     setPartNumber(part.partNumber);
-    setQuantity(part.quantity);
-    setMinQuantity(part.minQuantity);
+    setQuantity(String(part.quantity).replace('.', ','));
+    setMinQuantity(String(part.minQuantity).replace('.', ','));
     setUnit(part.unit || 'stk');
     setPurchasePrice(getPurchasePrice(part));
     setMarginPercent(getMarginPercent(part));
@@ -133,11 +134,23 @@ const Inventory: React.FC = () => {
       return;
     }
 
+    const parsedQuantity = parseDanishNumber(quantity);
+    const parsedMinQuantity = parseDanishNumber(minQuantity);
+    const tooManyDecimals = (value: number) => Math.abs(value * 1000 - Math.round(value * 1000)) > 1e-6;
+    if (parsedQuantity == null || parsedQuantity < 0 || tooManyDecimals(parsedQuantity) || parsedMinQuantity == null || parsedMinQuantity < 0 || tooManyDecimals(parsedMinQuantity)) {
+      toast({
+        variant: "destructive",
+        title: "Ugyldigt tal",
+        description: "Brug et tal med højst tre decimaler, fx 12,5.",
+      });
+      return;
+    }
+
     const partData = {
       name: name.trim(),
       partNumber: partNumber.trim(),
-      quantity,
-      minQuantity,
+      quantity: parsedQuantity,
+      minQuantity: parsedMinQuantity,
       unit,
       purchasePrice,
       marginPercent,
@@ -635,19 +648,17 @@ const Inventory: React.FC = () => {
               <div className="space-y-2">
                 <label className="text-sm font-medium">Beholdning</label>
                 <Input
-                  type="number"
-                  min="0"
+                  inputMode="decimal"
                   value={quantity}
-                  onChange={(e) => setQuantity(parseInt(e.target.value) || 0)}
+                  onChange={(e) => setQuantity(e.target.value)}
                 />
               </div>
               <div className="space-y-2">
                 <label className="text-sm font-medium">Minimum</label>
                 <Input
-                  type="number"
-                  min="0"
+                  inputMode="decimal"
                   value={minQuantity}
-                  onChange={(e) => setMinQuantity(parseInt(e.target.value) || 0)}
+                  onChange={(e) => setMinQuantity(e.target.value)}
                 />
               </div>
               <div className="space-y-2">

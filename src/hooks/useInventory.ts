@@ -327,6 +327,46 @@ export const useInventory = () => {
     [apiMode, reloadFromApi, useIndexedDb, parts, updatePart, recordSaleLine]
   );
 
+  const consumeOfferParts = useCallback(
+    async (
+      offerId: string,
+      lines: Array<InventorySaleMeta & { inventoryPartId: string; quantity: number }>
+    ) => {
+      if (!lines.length) return;
+      if (apiMode) {
+        await api('/inventory/consume-offer', 'POST', {
+          offerId,
+          parts: lines.map((line) => ({
+            inventoryPartId: line.inventoryPartId,
+            quantity: line.quantity,
+            unitSalePrice: line.unitSalePrice,
+            lineTotal: line.lineTotal,
+            partName: line.partName,
+            partNumber: line.partNumber,
+          })),
+        });
+        await reloadFromApi();
+        return;
+      }
+      const needed = new Map<string, number>();
+      for (const line of lines) {
+        needed.set(line.inventoryPartId, (needed.get(line.inventoryPartId) || 0) + line.quantity);
+      }
+      for (const [partId, quantity] of needed) {
+        const part = useIndexedDb
+          ? await invDb.getPartById(partId)
+          : parts.find((row) => row.id === partId);
+        if (!part || part.quantity < quantity) {
+          throw new Error('Insufficient stock');
+        }
+      }
+      for (const line of lines) {
+        await decreaseQuantity(line.inventoryPartId, line.quantity, line);
+      }
+    },
+    [apiMode, reloadFromApi, useIndexedDb, parts, decreaseQuantity]
+  );
+
   /** Positiv delta trækker fra lager; negativ delta lægger tilbage. */
   const changeQuantity = useCallback(
     async (inventoryPartId: string, delta: number) => {
@@ -384,6 +424,7 @@ export const useInventory = () => {
     refreshFromDb,
     searchPartsInDb,
     decreaseQuantity,
+    consumeOfferParts,
     changeQuantity,
     reservePart,
     releaseReservation,

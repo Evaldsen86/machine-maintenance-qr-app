@@ -323,6 +323,7 @@ export interface TimeEntry {
   approvalStatus?: string;
   equipmentType: EquipmentType;
   partsUsed?: Part[];
+  partsRevision?: number;
   approvedBy?: string;
   approvedAt?: string;
   notes?: string;

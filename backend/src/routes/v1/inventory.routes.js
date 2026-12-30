@@ -8,6 +8,7 @@ const {
   partBodySchema,
   updatePartBodySchema,
   consumeBodySchema,
+  consumeOfferBodySchema,
   changeBodySchema,
   importBodySchema,
   reservationBodySchema,
@@ -61,6 +62,15 @@ router.post(
   asyncHandler(async (req, res) => {
     const data = await inventoryService.createPart(req.auth, req.body, req);
     res.status(201).json({ success: true, data });
+  })
+);
+
+router.post(
+  "/consume-offer",
+  validate({ body: consumeOfferBodySchema }),
+  asyncHandler(async (req, res) => {
+    const data = await inventoryService.consumeOffer(req.auth, req.body, req);
+    res.json({ success: true, data });
   })
 );
 

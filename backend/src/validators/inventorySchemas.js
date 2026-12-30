@@ -55,6 +55,23 @@ const consumeBodySchema = z.object({
     .optional(),
 });
 
+const consumeOfferBodySchema = z.object({
+  offerId: z.string().min(1).max(128),
+  parts: z
+    .array(
+      z.object({
+        inventoryPartId: z.string().uuid(),
+        quantity: danishNumber,
+        unitSalePrice: optionalDanishNumber,
+        lineTotal: optionalDanishNumber,
+        partName: z.string().max(500).optional(),
+        partNumber: z.string().max(128).optional(),
+      })
+    )
+    .min(1)
+    .max(200),
+});
+
 const changeBodySchema = z.object({
   delta: danishNumber,
   sourceType: z.string().max(64).optional(),
@@ -87,6 +104,7 @@ module.exports = {
   partBodySchema,
   updatePartBodySchema,
   consumeBodySchema,
+  consumeOfferBodySchema,
   changeBodySchema,
   importBodySchema,
   reservationBodySchema,

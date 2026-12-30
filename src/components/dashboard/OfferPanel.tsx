@@ -76,7 +76,10 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
   const navigate = useNavigate();
   const { machines, addTask: addTaskFromHook } = useMachines();
   const addTask = addTaskProp ?? addTaskFromHook;
-  const { parts: inventoryParts, decreaseQuantity } = useInventory();
+  const { parts: inventoryParts, consumeOfferParts } = useInventory();
+  const savingOfferRef = useRef(false);
+  const pendingOfferIdRef = useRef(`offer-${Date.now()}`);
+  const [savingOffer, setSavingOffer] = useState(false);
   const { addInvoice, invoices } = useInvoices();
   const [offers, setOffersState] = useState<Offer[]>(() => {
     try {
@@ -135,6 +138,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
 
   const openEditDialog = (offer: Offer) => {
     const migrated = migrateOffer(offer);
+    pendingOfferIdRef.current = migrated.id;
     setEditingOffer(migrated);
     setCustomerName(migrated.customerName);
     setTitle(migrated.title);
@@ -208,6 +212,10 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
   };
 
   const handleSaveOffer = async () => {
+    if (savingOfferRef.current) return;
+    savingOfferRef.current = true;
+    setSavingOffer(true);
+    try {
     const validItems = items.filter(i => i.description.trim());
     if (!customerName.trim() || !title.trim()) {
       toast({
@@ -231,29 +239,30 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     const machine = machineId ? machines.find(m => m.id === machineId) : undefined;
 
     const justAccepted = status === 'accepted' && (!editingOffer || editingOffer.status !== 'accepted');
-    const offerId = editingOffer?.id || `offer-${Date.now()}`;
+    const offerId = editingOffer?.id || pendingOfferIdRef.current;
 
     if (justAccepted) {
-      const consumed: string[] = [];
-      for (const p of validParts) {
-        if (!p.inventoryPartId) continue;
+      const offerParts = validParts.filter(p => p.inventoryPartId);
+      if (offerParts.length > 0) {
         try {
-          await decreaseQuantity(p.inventoryPartId, p.quantity, {
-            unitSalePrice: p.unitPrice,
-            lineTotal: p.totalPrice ?? p.quantity * p.unitPrice,
-            partName: p.name,
-            partNumber: p.partNumber,
+          await consumeOfferParts(
             offerId,
-          });
-          consumed.push(p.name);
+            offerParts.map((p) => ({
+              inventoryPartId: p.inventoryPartId as string,
+              quantity: p.quantity,
+              unitSalePrice: p.unitPrice,
+              lineTotal: p.totalPrice ?? p.quantity * p.unitPrice,
+              partName: p.name,
+              partNumber: p.partNumber,
+              offerId,
+            }))
+          );
         } catch (error) {
           const detail = error instanceof Error ? error.message : 'Serveren trak ikke reservedelen fra lageret.';
           toast({
             variant: "destructive",
             title: "Tilbuddet blev ikke accepteret",
-            description: consumed.length > 0
-              ? `${detail} Allerede trukket fra lageret: ${consumed.join(', ')}. Tilbuddet er ikke gemt som accepteret.`
-              : detail,
+            description: detail,
           });
           return;
         }
@@ -299,9 +308,15 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
 
     resetForm();
     setShowEditDialog(false);
+    pendingOfferIdRef.current = `offer-${Date.now()}`;
+    } finally {
+      savingOfferRef.current = false;
+      setSavingOffer(false);
+    }
   };
 
   const handleAddOffer = () => {
+    pendingOfferIdRef.current = `offer-${Date.now()}`;
     setEditingOffer(null);
     resetForm();
     setItems([{ id: `item-${Date.now()}`, description: '', quantity: 1, unitPrice: 0, totalPrice: 0 }]);
@@ -788,7 +803,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
             <Button variant="outline" onClick={() => { setShowEditDialog(false); resetForm(); }}>
               Annuller
             </Button>
-            <Button onClick={handleSaveOffer}>
+            <Button onClick={handleSaveOffer} disabled={savingOffer}>
               {editingOffer ? 'Gem ændringer' : 'Opret tilbud'}
             </Button>
           </DialogFooter>

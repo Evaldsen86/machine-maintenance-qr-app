@@ -328,59 +328,121 @@ const deletePart = async (auth, id, req) => {
   });
 };
 
-const consumePart = async (auth, id, body, req) => {
-  requireConsume(auth);
+const consumeLockedPart = async (tx, auth, id, body, req) => {
   const amount = qty(parseDanishNumber(body.quantity) ?? 0);
   if (amount <= 0) throw new ApiError(400, "Quantity must be positive");
-  const result = await prisma.$transaction(async (tx) => {
-    await lockPart(tx, auth.companyId, id);
-    const part = await loadPart(auth.companyId, id, tx);
-    const available = qty(Number(part.quantityInStock) - Number(part.quantityReserved));
-    if (amount > available) throw new ApiError(409, "Insufficient stock");
-    const updated = await writeMovement(tx, {
-      companyId: auth.companyId,
-      part,
-      type: "consumption",
-      delta: -amount,
-      actorUserId: auth.userId,
-      sourceType: body.sale ? body.sale.source || "direct" : body.sourceType || "consumption",
-      sourceId: body.sale?.offerId || body.sourceId || id,
-      note: body.note,
-    });
-    let saleLine = null;
-    if (body.sale) {
-      const unitSalePrice = money(parseDanishNumber(body.sale.unitSalePrice) ?? part.unitPrice) ?? 0;
-      saleLine = await tx.inventorySaleLine.create({
-        data: {
-          companyId: auth.companyId,
-          inventoryPartId: id,
-          partName: body.sale.partName || part.name,
-          partNumber: body.sale.partNumber || part.partNumber || "",
-          quantity: amount,
-          unitSalePrice,
-          lineTotal: money(amount * unitSalePrice) ?? 0,
-          locationSnapshot: part.locationName,
-          source: body.sale.source === "offer" ? "offer" : "direct",
-          offerId: body.sale.offerId || null,
-          actorUserId: auth.userId,
-        },
-      });
-    }
-    await recordAuditLog({
-      tx,
-      companyId: auth.companyId,
-      actorUserId: auth.userId,
-      action: "update",
-      entityType: "inventory_part",
-      entityId: id,
-      details: { consume: amount },
-      ...auditCtx(req),
-    });
-    return { part: updated, saleLine };
+  await lockPart(tx, auth.companyId, id);
+  const part = await loadPart(auth.companyId, id, tx);
+  const available = qty(Number(part.quantityInStock) - Number(part.quantityReserved));
+  if (amount > available) throw new ApiError(409, "Insufficient stock");
+  const updated = await writeMovement(tx, {
+    companyId: auth.companyId,
+    part,
+    type: "consumption",
+    delta: -amount,
+    actorUserId: auth.userId,
+    sourceType: body.sale ? body.sale.source || "direct" : body.sourceType || "consumption",
+    sourceId: body.sale?.offerId || body.sourceId || id,
+    note: body.note,
   });
+  let saleLine = null;
+  if (body.sale) {
+    const unitSalePrice = money(parseDanishNumber(body.sale.unitSalePrice) ?? part.unitPrice) ?? 0;
+    saleLine = await tx.inventorySaleLine.create({
+      data: {
+        companyId: auth.companyId,
+        inventoryPartId: id,
+        partName: body.sale.partName || part.name,
+        partNumber: body.sale.partNumber || part.partNumber || "",
+        quantity: amount,
+        unitSalePrice,
+        lineTotal: money(amount * unitSalePrice) ?? 0,
+        locationSnapshot: part.locationName,
+        source: body.sale.source === "offer" ? "offer" : "direct",
+        offerId: body.sale.offerId || null,
+        actorUserId: auth.userId,
+      },
+    });
+  }
+  await recordAuditLog({
+    tx,
+    companyId: auth.companyId,
+    actorUserId: auth.userId,
+    action: "update",
+    entityType: "inventory_part",
+    entityId: id,
+    details: { consume: amount },
+    ...auditCtx(req),
+  });
+  return { part: updated, saleLine };
+};
+
+const consumePart = async (auth, id, body, req) => {
+  requireConsume(auth);
+  const result = await prisma.$transaction((tx) => consumeLockedPart(tx, auth, id, body, req));
   return {
     part: serializePart(result.part, auth),
     saleLine: result.saleLine ? serializeSaleLine(result.saleLine) : null,
+  };
+};
+
+const offerConsumeSignature = (lines) =>
+  lines
+    .map((line) => `${line.inventoryPartId}:${qty(line.quantity)}`)
+    .sort()
+    .join("|");
+
+const consumeOffer = async (auth, body, req) => {
+  requireConsume(auth);
+  const offerId = String(body.offerId || "").trim();
+  if (!offerId) throw new ApiError(400, "Offer id is required");
+  const items = Array.isArray(body.parts) ? body.parts : [];
+  if (!items.length) throw new ApiError(400, "No parts to consume");
+
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`offer-consume:${auth.companyId}:${offerId}`}))`;
+    const existing = await tx.inventorySaleLine.findMany({
+      where: { companyId: auth.companyId, offerId, source: "offer" },
+    });
+    if (existing.length) {
+      const requested = items.map((item) => ({
+        inventoryPartId: item.inventoryPartId,
+        quantity: qty(parseDanishNumber(item.quantity) ?? 0),
+      }));
+      if (offerConsumeSignature(existing) !== offerConsumeSignature(requested)) {
+        throw new ApiError(409, "Offer stock was already consumed with different parts");
+      }
+      return { alreadyConsumed: true, saleLines: existing };
+    }
+
+    const ordered = [...items].sort((a, b) => String(a.inventoryPartId).localeCompare(String(b.inventoryPartId)));
+    const saleLines = [];
+    for (const item of ordered) {
+      const consumed = await consumeLockedPart(
+        tx,
+        auth,
+        item.inventoryPartId,
+        {
+          quantity: item.quantity,
+          sale: {
+            unitSalePrice: item.unitSalePrice,
+            lineTotal: item.lineTotal,
+            partName: item.partName,
+            partNumber: item.partNumber,
+            source: "offer",
+            offerId,
+          },
+        },
+        req
+      );
+      saleLines.push(consumed.saleLine);
+    }
+    return { alreadyConsumed: false, saleLines };
+  });
+
+  return {
+    alreadyConsumed: result.alreadyConsumed,
+    saleLines: result.saleLines.map(serializeSaleLine),
   };
 };
 
@@ -579,6 +641,7 @@ module.exports = {
   updatePart,
   deletePart,
   consumePart,
+  consumeOffer,
   changeQuantity,
   importParts,
   listMovements,

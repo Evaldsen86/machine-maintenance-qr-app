@@ -307,6 +307,88 @@ describeDb("Inventory API (integration)", () => {
     expect(remaining.body.data.some((row) => row.id === reserved.body.data.id)).toBe(false);
   });
 
+  test("offer consume is atomic and a retry does not consume twice", async () => {
+    const first = await createPart(A.leader.jwt, { quantity: 4, name: "Fiktiv første tilbud" });
+    const second = await createPart(A.leader.jwt, { quantity: 2, name: "Fiktiv anden tilbud" });
+    const offerId = `offer-${crypto.randomUUID()}`;
+    const failed = await api("post", "/inventory/consume-offer", A.leader.jwt).send({
+      offerId,
+      parts: [
+        { inventoryPartId: first.id, quantity: 1, partName: first.name, partNumber: first.partNumber, unitSalePrice: 10 },
+        { inventoryPartId: second.id, quantity: 99, partName: second.name, partNumber: second.partNumber, unitSalePrice: 10 },
+      ],
+    });
+    expect(failed.status).toBe(409);
+    const firstAfterFail = await api("get", `/inventory/${first.id}`, A.leader.jwt);
+    const secondAfterFail = await api("get", `/inventory/${second.id}`, A.leader.jwt);
+    expect(firstAfterFail.body.data.quantity).toBe(4);
+    expect(secondAfterFail.body.data.quantity).toBe(2);
+    const salesAfterFail = await api("get", "/inventory/sale-lines", A.leader.jwt);
+    expect(salesAfterFail.body.data.some((line) => line.offerId === offerId)).toBe(false);
+
+    const accepted = await api("post", "/inventory/consume-offer", A.leader.jwt).send({
+      offerId,
+      parts: [
+        { inventoryPartId: first.id, quantity: 1, partName: first.name, partNumber: first.partNumber, unitSalePrice: 10 },
+        { inventoryPartId: second.id, quantity: 1, partName: second.name, partNumber: second.partNumber, unitSalePrice: 10 },
+      ],
+    });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.data.alreadyConsumed).toBe(false);
+    const retry = await api("post", "/inventory/consume-offer", A.leader.jwt).send({
+      offerId,
+      parts: [
+        { inventoryPartId: first.id, quantity: 1, partName: first.name, partNumber: first.partNumber, unitSalePrice: 10 },
+        { inventoryPartId: second.id, quantity: 1, partName: second.name, partNumber: second.partNumber, unitSalePrice: 10 },
+      ],
+    });
+    expect(retry.status).toBe(200);
+    expect(retry.body.data.alreadyConsumed).toBe(true);
+    const firstAfterRetry = await api("get", `/inventory/${first.id}`, A.leader.jwt);
+    const secondAfterRetry = await api("get", `/inventory/${second.id}`, A.leader.jwt);
+    expect(firstAfterRetry.body.data.quantity).toBe(3);
+    expect(secondAfterRetry.body.data.quantity).toBe(1);
+  });
+
+  test("an older parts revision cannot overwrite a newer time-entry patch", async () => {
+    const part = await createPart(A.admin.jwt, { quantity: 10, name: "Fiktiv revisionsdel" });
+    const started = await api("post", "/time-entries/start", A.tech.jwt).send({
+      description: "Fiktiv revision af reservedele",
+    });
+    expect(started.status).toBe(201);
+    const newer = await api("patch", `/time-entries/${started.body.data.id}`, A.tech.jwt).send({
+      partsRevision: 2,
+      parts: [{ inventoryPartId: part.id, name: part.name, partNumber: part.partNumber, quantity: 1, unitPrice: part.unitPrice }],
+    });
+    expect(newer.status).toBe(200);
+    expect(newer.body.data.partsRevision).toBe(2);
+    const older = await api("patch", `/time-entries/${started.body.data.id}`, A.tech.jwt).send({
+      partsRevision: 1,
+      parts: [{ inventoryPartId: part.id, name: part.name, partNumber: part.partNumber, quantity: 4, unitPrice: part.unitPrice }],
+    });
+    expect(older.status).toBe(200);
+    expect(older.body.data.partsRevision).toBe(2);
+    expect(Number(older.body.data.parts[0].quantity)).toBe(1);
+    const entry = await api("get", `/time-entries/${started.body.data.id}`, A.tech.jwt);
+    expect(entry.status).toBe(200);
+    expect(entry.body.data.parts).toHaveLength(1);
+    expect(Number(entry.body.data.parts[0].quantity)).toBe(1);
+    const stock = await api("get", `/inventory/${part.id}`, A.admin.jwt);
+    expect(stock.body.data.quantity).toBe(9);
+    const stopped = await api("post", `/time-entries/${started.body.data.id}/stop`, A.tech.jwt).send({
+      partsRevision: 3,
+      parts: [{ inventoryPartId: part.id, name: part.name, partNumber: part.partNumber, quantity: 1, unitPrice: part.unitPrice }],
+    });
+    expect(stopped.status).toBe(200);
+    const late = await api("patch", `/time-entries/${started.body.data.id}`, A.tech.jwt).send({
+      partsRevision: 2,
+      parts: [{ inventoryPartId: part.id, name: part.name, partNumber: part.partNumber, quantity: 4, unitPrice: part.unitPrice }],
+    });
+    expect(late.status).toBe(200);
+    const afterLate = await api("get", `/inventory/${part.id}`, A.admin.jwt);
+    expect(afterLate.body.data.quantity).toBe(9);
+  });
+
   test("direct sale writes a consumption movement and a sale line", async () => {
     const part = await createPart(A.warehouse.jwt, { quantity: 6, name: "Fiktiv filter" });
     const sold = await api("post", `/inventory/${part.id}/consume`, A.warehouse.jwt).send({

@@ -27,6 +27,7 @@ export type ApiTimeEntryRow = {
   archivedBy?: string | null;
   hourlyRateInternal?: number | string | null;
   hourlyRateCustomer?: number | string | null;
+  partsRevision?: number | null;
   user?: { id?: string; fullName?: string };
   machine?: { id?: string; name?: string };
   parts?: Array<{
@@ -132,6 +133,7 @@ export const mapApiTimeEntryToUi = (
     approvalStatus: row.approvalStatus || undefined,
     equipmentType: (row.equipmentType as EquipmentType) || 'truck',
     partsUsed,
+    partsRevision: row.partsRevision == null ? undefined : Number(row.partsRevision),
     archived: Boolean(row.archivedAt) || row.status === 'archived',
     archivedAt: row.archivedAt || undefined,
     archivedBy: row.archivedBy || undefined,
