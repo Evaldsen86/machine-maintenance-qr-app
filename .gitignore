@@ -42,3 +42,4 @@ docker/certs/*.key
 docker/certs/*.crt
 .ci-db-tests.json
 .ci-unit-tests.json
+.ci-db-tests*.json

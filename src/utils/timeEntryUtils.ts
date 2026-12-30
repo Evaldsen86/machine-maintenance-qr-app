@@ -1,10 +1,162 @@
-import { TimeEntry, TimeEntryPeriod, EmployeeTimeStats } from '@/types';
+import { TimeEntry, TimeEntryPeriod, EmployeeTimeStats, EquipmentType, Part } from '@/types';
 import { mockMachines } from '@/data/mockData';
+import { isApiConfigured } from '@/lib/apiClient';
+import { api } from '@/lib/publicQr';
 
 const TIME_ENTRIES_PREFIX = 'time_entries_';
 
 export const getTimeEntriesStorageKey = (machineId: string): string =>
   `${TIME_ENTRIES_PREFIX}${machineId}`;
+
+export type ApiTimeEntryRow = {
+  id: string;
+  machineId?: string | null;
+  taskId?: string | null;
+  userId?: string;
+  userName?: string | null;
+  machineName?: string | null;
+  startTime: string;
+  endTime?: string | null;
+  durationMinutes?: number | null;
+  description?: string;
+  technicianNotes?: string | null;
+  status?: string;
+  approvalStatus?: string;
+  equipmentType?: string | null;
+  archivedAt?: string | null;
+  archivedBy?: string | null;
+  user?: { id?: string; fullName?: string };
+  machine?: { id?: string; name?: string };
+  parts?: Array<{
+    id: string;
+    inventoryPartId?: string | null;
+    name: string;
+    partNumber?: string;
+    quantity: number;
+    unitPrice: number;
+    totalPrice: number;
+  }>;
+};
+
+/** Map legacy API `status` to prototype UI status (active / completed / approved / rejected). */
+export const mapLegacyApiStatusToUi = (
+  status: string | undefined,
+  endTime?: string | null
+): TimeEntry['status'] => {
+  if (status === 'approved' || status === 'rejected') return status;
+  if (status === 'submitted') return 'completed';
+  if (status === 'active') return endTime ? 'completed' : 'active';
+  if (status === 'draft' || status === 'correction_requested') return endTime ? 'completed' : 'active';
+  if (status === 'archived') return 'approved';
+  return 'completed';
+};
+
+export const mapApiTimeEntryToUi = (
+  row: ApiTimeEntryRow,
+  fallbackMachineId?: string
+): TimeEntryWithMachine => {
+  const machineId = row.machineId || row.machine?.id || fallbackMachineId || '';
+  const machineName = row.machineName || row.machine?.name || getMachineName(machineId);
+  const partsUsed: Part[] | undefined = row.parts?.length
+    ? row.parts.map((p) => ({
+        id: p.id,
+        inventoryPartId: p.inventoryPartId || undefined,
+        name: p.name,
+        partNumber: p.partNumber || '',
+        quantity: p.quantity,
+        unitPrice: p.unitPrice,
+        totalPrice: p.totalPrice,
+      }))
+    : undefined;
+
+  return {
+    id: row.id,
+    machineId,
+    taskId: row.taskId || undefined,
+    userId: row.userId || row.user?.id || '',
+    userName: row.userName || row.user?.fullName || '',
+    startTime: row.startTime,
+    endTime: row.endTime || undefined,
+    duration: row.durationMinutes ?? undefined,
+    description: row.description || '',
+    notes: row.technicianNotes || undefined,
+    status: mapLegacyApiStatusToUi(row.status, row.endTime),
+    equipmentType: (row.equipmentType as EquipmentType) || 'truck',
+    partsUsed,
+    archived: Boolean(row.archivedAt) || row.status === 'archived',
+    archivedAt: row.archivedAt || undefined,
+    archivedBy: row.archivedBy || undefined,
+    machineName,
+  };
+};
+
+/** Danish label for machine history lists (aligns stopped drafts with overview). */
+export const getApiTimeEntryHistoryStatusLabel = (row: {
+  status?: string;
+  endTime?: string | null;
+}): string => {
+  const ui = mapLegacyApiStatusToUi(row.status, row.endTime);
+  return getStatusLabel(ui);
+};
+
+export const fetchOverviewTimeEntries = async (): Promise<TimeEntryWithMachine[]> => {
+  const rows = await api<ApiTimeEntryRow[]>('/time-entries');
+  return rows.map((row) => mapApiTimeEntryToUi(row));
+};
+
+export const fetchArchivedTimeEntriesFromApi = async (): Promise<TimeEntryWithMachine[]> => {
+  const rows = await api<ApiTimeEntryRow[]>('/time-entries?archivedOnly=true');
+  return rows.map((row) => mapApiTimeEntryToUi(row));
+};
+
+export const approveTimeEntryOnApi = (id: string, leaderNotes?: string) =>
+  api<ApiTimeEntryRow>(`/time-entries/${id}/approve`, 'POST', leaderNotes ? { leaderNotes } : {});
+
+export const rejectTimeEntryOnApi = (id: string, leaderNotes: string) =>
+  api<ApiTimeEntryRow>(`/time-entries/${id}/reject`, 'POST', { leaderNotes });
+
+export const batchApproveTimeEntriesOnApi = (ids: string[]) =>
+  api<{ approved: ApiTimeEntryRow[]; errors: { id: string; message: string }[] }>(
+    '/time-entries/batch-approve',
+    'POST',
+    { ids }
+  );
+
+export const archiveTimeEntryOnApi = (id: string) =>
+  api<ApiTimeEntryRow>(`/time-entries/${id}/archive`, 'POST', {});
+
+export const unarchiveTimeEntryOnApi = (id: string) =>
+  api<ApiTimeEntryRow>(`/time-entries/${id}/unarchive`, 'POST', {});
+
+export const deleteTimeEntryOnApi = (id: string) =>
+  api<{ id: string; deleted: boolean }>(`/time-entries/${id}`, 'DELETE');
+
+export const patchTimeEntryOnApi = (
+  id: string,
+  body: Record<string, unknown>
+) => api<ApiTimeEntryRow>(`/time-entries/${id}`, 'PATCH', body);
+
+export const submitTimeEntryOnApi = (id: string) =>
+  api<ApiTimeEntryRow>(`/time-entries/${id}/submit`, 'POST', {});
+
+export const createManualTimeEntryOnApi = (body: Record<string, unknown>) =>
+  api<ApiTimeEntryRow>('/time-entries', 'POST', body);
+
+export const loadAllTimeEntriesAsync = async (
+  includeArchived = false
+): Promise<TimeEntryWithMachine[]> => {
+  if (isApiConfigured()) {
+    if (includeArchived) {
+      const [active, archived] = await Promise.all([
+        api<ApiTimeEntryRow[]>('/time-entries'),
+        api<ApiTimeEntryRow[]>('/time-entries?archivedOnly=true'),
+      ]);
+      return [...active, ...archived].map((row) => mapApiTimeEntryToUi(row));
+    }
+    return fetchOverviewTimeEntries();
+  }
+  return loadAllTimeEntries(includeArchived);
+};
 
 export const loadTimeEntriesForMachine = (machineId: string): TimeEntry[] => {
   try {

@@ -17,6 +17,11 @@ import {
   toLocalTimeValue,
   toISOFromLocal,
   loadTimeEntriesForMachine,
+  mapApiTimeEntryToUi,
+  type ApiTimeEntryRow,
+  deleteTimeEntryOnApi,
+  patchTimeEntryOnApi,
+  submitTimeEntryOnApi,
 } from '@/utils/timeEntryUtils';
 import { Play, Square, Edit, Trash2, Check, X, CheckCircle, XCircle } from 'lucide-react';
 import { Badge } from "@/components/ui/badge";
@@ -61,37 +66,14 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
   const [editEndDate, setEditEndDate] = useState('');
   const [editEndClock, setEditEndClock] = useState('');
 
-  const mapServerEntry = (row: {
-    id: string;
-    machineId?: string | null;
-    userId?: string;
-    startTime: string;
-    endTime?: string | null;
-    durationMinutes?: number | null;
-    description?: string;
-    technicianNotes?: string | null;
-    status?: string;
-    equipmentType?: string | null;
-    user?: { id?: string; fullName?: string };
-  }): TimeEntry => ({
-    id: row.id,
-    machineId: row.machineId || machineId,
-    userId: row.userId || row.user?.id || '',
-    userName: row.user?.fullName || '',
-    startTime: row.startTime,
-    endTime: row.endTime || undefined,
-    duration: row.durationMinutes ?? undefined,
-    description: row.description || '',
-    notes: row.technicianNotes || undefined,
-    status: row.status === 'approved' || row.status === 'rejected' ? row.status : row.endTime ? 'completed' : 'active',
-    equipmentType: (row.equipmentType as EquipmentType) || equipmentType,
-  });
+  const mapServerEntry = (row: ApiTimeEntryRow): TimeEntry =>
+    mapApiTimeEntryToUi(row, machineId);
 
   const loadServerTime = async () => {
     const [active, history] = await Promise.all([
-      api<Parameters<typeof mapServerEntry>[0] | null>('/time-entries/active').catch(() => null),
+      api<ApiTimeEntryRow | null>('/time-entries/active').catch(() => null),
       user?.capabilities?.readTimeEntries
-        ? api<Parameters<typeof mapServerEntry>[0][]>(`/machines/${encodeURIComponent(machineId)}/time-entries`).catch(() => [])
+        ? api<ApiTimeEntryRow[]>(`/machines/${encodeURIComponent(machineId)}/time-entries`).catch(() => [])
         : Promise.resolve([]),
     ]);
     let running = active && !active.endTime ? active : null;
@@ -101,7 +83,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
         await api(`/time-entries/${active.id}/submit`, 'POST', {});
         onServerTimeChanged?.();
         if (user?.capabilities?.readTimeEntries) {
-          rowsSource = await api<Parameters<typeof mapServerEntry>[0][]>(`/machines/${encodeURIComponent(machineId)}/time-entries`).catch(() => rowsSource);
+          rowsSource = await api<ApiTimeEntryRow[]>(`/machines/${encodeURIComponent(machineId)}/time-entries`).catch(() => rowsSource);
         }
       } catch {
         // A stopped timer that cannot be submitted stays out of the running state.
@@ -189,7 +171,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
 
     if (apiMode) {
       try {
-        const started = await api<Parameters<typeof mapServerEntry>[0]>('/time-entries/start', 'POST', {
+        const started = await api<ApiTimeEntryRow>('/time-entries/start', 'POST', {
           machineId,
           equipmentType,
           description: '',
@@ -243,7 +225,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
 
     if (apiMode) {
       try {
-        const stopped = await api<Parameters<typeof mapServerEntry>[0]>(`/time-entries/${activeEntry.id}/stop`, 'POST', {
+        const stopped = await api<ApiTimeEntryRow>(`/time-entries/${activeEntry.id}/stop`, 'POST', {
           description,
           technicianNotes: notes,
         });
@@ -389,12 +371,15 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
 
     if (apiMode) {
       try {
-        await api(`/time-entries/${activeEntry.id}`, 'PATCH', {
+        await patchTimeEntryOnApi(activeEntry.id, {
           description,
           technicianNotes: notes,
           startTime: updatedStartTime,
           ...(updatedEndTime ? { endTime: updatedEndTime } : {}),
         });
+        if (updatedEndTime && updatedDuration && updatedDuration > 0) {
+          await submitTimeEntryOnApi(activeEntry.id);
+        }
         setIsEditing(false);
         setActiveEntry(null);
         setDescription('');
@@ -455,14 +440,6 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
   };
 
   const deleteTimeEntry = (entryId: string) => {
-    if (apiMode) {
-      toast({
-        variant: 'destructive',
-        title: 'Tiden blev ikke slettet',
-        description: 'Sletning af tidsregistreringer er ikke tilgængelig på serveren.',
-      });
-      return;
-    }
     setEntryToDelete(entryId);
     setShowDeleteDialog(true);
   };
@@ -483,6 +460,25 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
         });
         return;
       }
+    }
+
+    if (apiMode) {
+      try {
+        await deleteTimeEntryOnApi(entryToDelete);
+        await loadServerTime();
+        onServerTimeChanged?.();
+        if (onTimeEntryDelete) onTimeEntryDelete(entryToDelete);
+        setShowDeleteDialog(false);
+        setEntryToDelete(null);
+        toast({ title: 'Tid slettet', description: 'Tidsregistreringen er blevet slettet.' });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Sletning fejlede',
+          description: error instanceof Error ? error.message : 'Serveren slettede ikke registreringen.',
+        });
+      }
+      return;
     }
 
     persistTimeEntries((prev) => prev.filter((entry) => entry.id !== entryToDelete));

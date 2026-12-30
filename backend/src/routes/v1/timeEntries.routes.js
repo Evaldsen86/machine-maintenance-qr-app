@@ -7,6 +7,9 @@ const {
   startTimeEntryBodySchema,
   stopTimeEntryBodySchema,
   patchTimeEntryBodySchema,
+  createManualTimeEntryBodySchema,
+  listTimeEntriesQuerySchema,
+  batchApproveBodySchema,
   leaderNotesBodySchema,
   optionalLeaderNotesBodySchema,
   adminOverrideBodySchema,
@@ -17,6 +20,33 @@ const timeEntryService = require("../../services/timeEntryService");
 const router = express.Router();
 
 router.use(requireAuth, requireTenant);
+
+router.get(
+  "/",
+  validate({ query: listTimeEntriesQuerySchema }),
+  asyncHandler(async (req, res) => {
+    const entries = await timeEntryService.listTimeEntries(req.auth, req.query);
+    res.json({ success: true, data: entries });
+  })
+);
+
+router.post(
+  "/",
+  validate({ body: createManualTimeEntryBodySchema }),
+  asyncHandler(async (req, res) => {
+    const entry = await timeEntryService.createManualTimeEntry(req.auth, req.body, req);
+    res.status(201).json({ success: true, data: entry });
+  })
+);
+
+router.post(
+  "/batch-approve",
+  validate({ body: batchApproveBodySchema }),
+  asyncHandler(async (req, res) => {
+    const result = await timeEntryService.batchApproveTimeEntries(req.auth, req.body, req);
+    res.json({ success: true, data: result });
+  })
+);
 
 router.post(
   "/start",
@@ -94,6 +124,33 @@ router.post(
   asyncHandler(async (req, res) => {
     const entry = await timeEntryService.requestCorrection(req.auth, req.params.id, req.body, req);
     res.json({ success: true, data: entry });
+  })
+);
+
+router.post(
+  "/:id/archive",
+  validate({ params: timeEntryIdParamSchema }),
+  asyncHandler(async (req, res) => {
+    const entry = await timeEntryService.archiveTimeEntry(req.auth, req.params.id, req);
+    res.json({ success: true, data: entry });
+  })
+);
+
+router.post(
+  "/:id/unarchive",
+  validate({ params: timeEntryIdParamSchema }),
+  asyncHandler(async (req, res) => {
+    const entry = await timeEntryService.unarchiveTimeEntry(req.auth, req.params.id, req);
+    res.json({ success: true, data: entry });
+  })
+);
+
+router.delete(
+  "/:id",
+  validate({ params: timeEntryIdParamSchema }),
+  asyncHandler(async (req, res) => {
+    const result = await timeEntryService.deleteTimeEntry(req.auth, req.params.id, req);
+    res.json({ success: true, data: result });
   })
 );
 

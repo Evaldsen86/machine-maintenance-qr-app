@@ -15,6 +15,7 @@ const {
   technicianCanEdit,
   approvedFinance,
   fieldsFromLegacyStatus,
+  computeLegacyStatus,
 } = require("../utils/timeEntryStatus");
 
 const tenantWhere = (companyId, extra = {}) => ({
@@ -27,6 +28,7 @@ const ENTRY_INCLUDE = {
   user: { select: { id: true, fullName: true, email: true } },
   machine: { select: { id: true, name: true } },
   task: { select: { id: true, title: true } },
+  archivedBy: { select: { id: true, fullName: true } },
   parts: { where: { deletedAt: null } },
 };
 
@@ -101,6 +103,57 @@ const auditCtx = (req) => ({
   ipAddress: req.ip,
   userAgent: req.get("user-agent"),
 });
+
+const serializePartRow = (row) => ({
+  id: row.id,
+  inventoryPartId: row.inventoryPartId,
+  name: row.name,
+  partNumber: row.partNumber || "",
+  quantity: Number(row.quantity),
+  unitPrice: Number(row.unitPrice),
+  totalPrice: Number(row.lineTotal),
+});
+
+const replaceTimeEntryParts = async (tx, companyId, timeEntryId, parts) => {
+  if (parts === undefined) return;
+  await tx.timeEntryPart.updateMany({
+    where: tenantWhere(companyId, { timeEntryId }),
+    data: { deletedAt: new Date() },
+  });
+  if (!parts?.length) return;
+  for (const part of parts) {
+    const quantity = part.quantity ?? 1;
+    const unitPrice = part.unitPrice ?? 0;
+    await tx.timeEntryPart.create({
+      data: {
+        companyId,
+        timeEntryId,
+        inventoryPartId: part.inventoryPartId || null,
+        name: part.name,
+        partNumber: part.partNumber || null,
+        quantity,
+        unitPrice,
+        lineTotal: quantity * unitPrice,
+      },
+    });
+  }
+};
+
+const enrichSerializedEntry = (entry) => {
+  const serialized = serializeTimeEntry(entry);
+  if (!serialized) return serialized;
+  const machineName = entry.machine?.name || null;
+  const parts = entry.parts?.map(serializePartRow) || [];
+  return {
+    ...serialized,
+    machineName,
+    parts,
+    userName: entry.user?.fullName || null,
+    archivedBy: entry.archivedBy?.fullName || null,
+  };
+};
+
+const enrichSerializedEntries = (entries) => (entries || []).map(enrichSerializedEntry);
 
 const isUniqueConflict = (err) => err && err.code === "P2002";
 
@@ -195,7 +248,7 @@ const startTimer = async (auth, body, req) => {
       return created;
     });
 
-    return serializeTimeEntry(entry);
+    return enrichSerializedEntry(entry);
   } catch (err) {
     if (isUniqueConflict(err)) {
       const raced = await findRunningTimer(auth.companyId, auth.userId);
@@ -211,7 +264,7 @@ const getActiveTimer = async (auth) => {
     where: tenantWhere(auth.companyId, { userId: auth.userId, ...RUNNING_WHERE }),
     include: ENTRY_INCLUDE,
   });
-  if (running) return serializeTimeEntry(running);
+  if (running) return enrichSerializedEntry(running);
 
   // A stopped timer still uses legacy status "active" until it is submitted.
   const stopped = await prisma.timeEntry.findFirst({
@@ -224,7 +277,7 @@ const getActiveTimer = async (auth) => {
     orderBy: { startTime: "desc" },
     include: ENTRY_INCLUDE,
   });
-  return serializeTimeEntry(stopped);
+  return enrichSerializedEntry(stopped);
 };
 
 const stopTimer = async (auth, id, body, req) => {
@@ -276,12 +329,14 @@ const stopTimer = async (auth, id, body, req) => {
       ...auditCtx(req),
     });
 
+    await replaceTimeEntryParts(tx, auth.companyId, id, body.parts);
+
     await resolveForEntry(tx, row);
 
     return row;
   });
 
-  return serializeTimeEntry(updated);
+  return enrichSerializedEntry(updated);
 };
 
 const submitTimeEntry = async (auth, id, req) => {
@@ -363,7 +418,7 @@ const submitTimeEntry = async (auth, id, req) => {
     await notifyTimeEntrySubmitted(updated, auth, req);
   }
 
-  return serializeTimeEntry(updated);
+  return enrichSerializedEntry(updated);
 };
 
 const approveTimeEntry = async (auth, id, body, req) => {
@@ -414,7 +469,7 @@ const approveTimeEntry = async (auth, id, body, req) => {
     return row;
   });
 
-  return serializeTimeEntry(updated);
+  return enrichSerializedEntry(updated);
 };
 
 const rejectTimeEntry = async (auth, id, body, req) => {
@@ -461,7 +516,7 @@ const rejectTimeEntry = async (auth, id, body, req) => {
     return row;
   });
 
-  return serializeTimeEntry(updated);
+  return enrichSerializedEntry(updated);
 };
 
 const requestCorrection = async (auth, id, body, req) => {
@@ -505,7 +560,7 @@ const requestCorrection = async (auth, id, body, req) => {
     return row;
   });
 
-  return serializeTimeEntry(updated);
+  return enrichSerializedEntry(updated);
 };
 
 const patchTimeEntry = async (auth, id, body, req) => {
@@ -562,6 +617,8 @@ const patchTimeEntry = async (auth, id, body, req) => {
       data,
     });
 
+    await replaceTimeEntryParts(tx, auth.companyId, id, body.parts);
+
     await recordAuditLog({
       tx,
       companyId: auth.companyId,
@@ -580,7 +637,7 @@ const patchTimeEntry = async (auth, id, body, req) => {
     return row;
   });
 
-  return serializeTimeEntry(updated);
+  return enrichSerializedEntry(updated);
 };
 
 const adminOverride = async (auth, id, body, req) => {
@@ -666,7 +723,7 @@ const adminOverride = async (auth, id, body, req) => {
     return row;
   });
 
-  return serializeTimeEntry(updated);
+  return enrichSerializedEntry(updated);
 };
 
 const getApprovalQueue = async (auth) => {
@@ -676,13 +733,13 @@ const getApprovalQueue = async (auth) => {
     orderBy: { submittedAt: "asc" },
     include: ENTRY_INCLUDE,
   });
-  return serializeTimeEntries(rows);
+  return enrichSerializedEntries(rows);
 };
 
 const getTimeEntry = async (auth, id) => {
   const entry = await loadEntry(auth.companyId, id);
   assertOwnOrLeader(auth, entry);
-  return serializeTimeEntry(entry);
+  return enrichSerializedEntry(entry);
 };
 
 const historyWhere = (auth, extra, includeArchived) => {
@@ -707,7 +764,7 @@ const listHistoryForMachine = async (auth, machineId, { includeArchived = false 
     orderBy: { startTime: "desc" },
     include: ENTRY_INCLUDE,
   });
-  return serializeTimeEntries(rows);
+  return enrichSerializedEntries(rows);
 };
 
 const listHistoryForTask = async (auth, taskId, { includeArchived = false }) => {
@@ -722,7 +779,307 @@ const listHistoryForTask = async (auth, taskId, { includeArchived = false }) => 
     orderBy: { startTime: "desc" },
     include: ENTRY_INCLUDE,
   });
-  return serializeTimeEntries(rows);
+  return enrichSerializedEntries(rows);
+};
+
+const statusFilterWhere = (status) => {
+  if (!status) return {};
+  if (status === "active") {
+    return { OR: [{ approvalStatus: "running" }, { approvalStatus: "running", endTime: null }] };
+  }
+  if (status === "submitted" || status === "completed") {
+    return {
+      OR: [
+        { approvalStatus: "submitted" },
+        { status: "submitted" },
+        {
+          approvalStatus: { in: ["draft", "correction_requested"] },
+          endTime: { not: null },
+          submittedAt: null,
+        },
+      ],
+    };
+  }
+  if (status === "approved") {
+    return { approvalStatus: "approved" };
+  }
+  if (status === "rejected") {
+    return { approvalStatus: "rejected" };
+  }
+  return {};
+};
+
+const listTimeEntries = async (auth, query) => {
+  const scope = canReadAllTimeEntries(auth) ? {} : { userId: auth.userId };
+  if (query.userId) {
+    if (!canReadAllTimeEntries(auth) && query.userId !== auth.userId) {
+      throw new ApiError(403, "Not allowed to filter by another user");
+    }
+    scope.userId = query.userId;
+  }
+
+  const extra = {
+    ...scope,
+    ...(query.machineId ? { machineId: query.machineId } : {}),
+    ...(query.taskId ? { taskId: query.taskId } : {}),
+    ...statusFilterWhere(query.status),
+  };
+
+  const timeRange = {};
+  if (query.from) timeRange.gte = new Date(query.from);
+  if (query.to) timeRange.lte = new Date(query.to);
+  if (Object.keys(timeRange).length) extra.startTime = timeRange;
+
+  let archivedFilter = historyWhere(auth, extra, query.includeArchived);
+  if (query.archivedOnly) {
+    archivedFilter = tenantWhere(auth.companyId, {
+      ...extra,
+      ...scope,
+      archivedAt: { not: null },
+    });
+  }
+
+  const rows = await prisma.timeEntry.findMany({
+    where: archivedFilter,
+    orderBy: { startTime: "desc" },
+    include: ENTRY_INCLUDE,
+  });
+  return enrichSerializedEntries(rows);
+};
+
+const createManualTimeEntry = async (auth, body, req) => {
+  assertTechnician(auth);
+
+  const machineId = await resolveMachineFromTask(auth.companyId, body.taskId, body.machineId);
+  if (!machineId && !body.taskId) {
+    throw new ApiError(400, "machineId or taskId is required");
+  }
+
+  if (body.machineId) {
+    const machine = await prisma.machine.findFirst({
+      where: tenantWhere(auth.companyId, { id: body.machineId }),
+      select: { id: true },
+    });
+    if (!machine) throw new ApiError(404, "Machine not found");
+  }
+
+  const startTime = new Date(body.startTime);
+  const endTime = new Date(body.endTime);
+  const breakMinutes = body.breakMinutes ?? 0;
+  const durationMinutes = computeDuration(startTime, endTime, breakMinutes);
+  const { billableMinutes, nonBillableMinutes } = splitBillable(
+    durationMinutes,
+    body.billableMinutes ?? body.nonBillableMinutes != null
+      ? durationMinutes - (body.nonBillableMinutes ?? 0)
+      : durationMinutes
+  );
+
+  const entry = await prisma.$transaction(async (tx) => {
+    const created = await tx.timeEntry.create({
+      data: {
+        companyId: auth.companyId,
+        userId: auth.userId,
+        machineId,
+        taskId: body.taskId || null,
+        customerId: body.customerId || null,
+        offerId: body.offerId || null,
+        equipmentType: body.equipmentType || null,
+        description: body.description || "",
+        technicianNotes: body.technicianNotes || null,
+        startTime,
+        endTime,
+        durationMinutes,
+        breakMinutes,
+        billableMinutes,
+        nonBillableMinutes,
+        status: "active",
+        approvalStatus: "draft",
+        payrollStatus: "not_eligible",
+        billingStatus: "not_billable",
+        source: "manual",
+      },
+      include: ENTRY_INCLUDE,
+    });
+
+    await replaceTimeEntryParts(tx, auth.companyId, created.id, body.parts);
+
+    await recordAuditLog({
+      tx,
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: "create",
+      entityType: "time_entry",
+      entityId: created.id,
+      machineId: created.machineId,
+      taskId: created.taskId,
+      details: { status: "active", approvalStatus: "draft", source: "manual" },
+      ...auditCtx(req),
+    });
+
+  const withParts = await tx.timeEntry.findFirst({
+      where: tenantWhere(auth.companyId, { id: created.id }),
+      include: ENTRY_INCLUDE,
+    });
+    return withParts;
+  });
+
+  if (body.submit) {
+    return submitTimeEntry(auth, entry.id, req);
+  }
+
+  return enrichSerializedEntry(entry);
+};
+
+const batchApproveTimeEntries = async (auth, body, req) => {
+  assertLeader(auth);
+  const approved = [];
+  const errors = [];
+  for (const id of body.ids) {
+    try {
+      const row = await approveTimeEntry(auth, id, { leaderNotes: body.leaderNotes }, req);
+      approved.push(row);
+    } catch (err) {
+      errors.push({
+        id,
+        message: err instanceof ApiError ? err.message : "Approve failed",
+        status: err instanceof ApiError ? err.statusCode : 500,
+      });
+    }
+  }
+  if (!approved.length && errors.length) {
+    throw new ApiError(409, "No time entries were approved", { errors });
+  }
+  return { approved, errors };
+};
+
+const archiveTimeEntry = async (auth, id, req) => {
+  assertLeader(auth);
+  const entry = await loadEntry(auth.companyId, id);
+  if (entry.archivedAt) throw new ApiError(409, "Time entry is already archived");
+  if (!["approved", "rejected"].includes(entry.approvalStatus)) {
+    throw new ApiError(409, "Only approved or rejected entries can be archived");
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await conditionalUpdate(tx, {
+      id,
+      companyId: auth.companyId,
+      where: { archivedAt: null, approvalStatus: { in: ["approved", "rejected"] } },
+      data: {
+        archivedAt: new Date(),
+        archivedByUserId: auth.userId,
+        status: "archived",
+      },
+    });
+
+    await recordAuditLog({
+      tx,
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: "archive",
+      entityType: "time_entry",
+      entityId: id,
+      machineId: row.machineId,
+      taskId: row.taskId,
+      details: { from: entry.approvalStatus, to: "archived" },
+      ...auditCtx(req),
+    });
+
+    return row;
+  });
+
+  return enrichSerializedEntry(updated);
+};
+
+const unarchiveTimeEntry = async (auth, id, req) => {
+  assertLeader(auth);
+  const entry = await loadEntry(auth.companyId, id);
+  if (!entry.archivedAt) throw new ApiError(409, "Time entry is not archived");
+
+  const legacyStatus = computeLegacyStatus({
+    ...entry,
+    archivedAt: null,
+    status: entry.approvalStatus,
+  });
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await conditionalUpdate(tx, {
+      id,
+      companyId: auth.companyId,
+      where: { archivedAt: { not: null } },
+      data: {
+        archivedAt: null,
+        archivedByUserId: null,
+        status: legacyStatus,
+      },
+    });
+
+    await recordAuditLog({
+      tx,
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: "status_change",
+      entityType: "time_entry",
+      entityId: id,
+      machineId: row.machineId,
+      taskId: row.taskId,
+      details: { action: "unarchive", from: "archived", to: legacyStatus },
+      ...auditCtx(req),
+    });
+
+    return row;
+  });
+
+  return enrichSerializedEntry(updated);
+};
+
+const deleteTimeEntry = async (auth, id, req) => {
+  const entry = await loadEntry(auth.companyId, id);
+  if (entry.userId !== auth.userId && !isAdmin(auth)) {
+    throw new ApiError(403, "Not your time entry");
+  }
+  if (!technicianCanEdit(entry) && !isAdmin(auth)) {
+    throw new ApiError(409, "Cannot delete this time entry");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const result = await tx.timeEntry.updateMany({
+      where: tenantWhere(auth.companyId, {
+        id,
+        approvalStatus: { in: ["draft", "running", "correction_requested"] },
+      }),
+      data: { deletedAt: new Date() },
+    });
+    if (result.count !== 1 && !isAdmin(auth)) {
+      throw new ApiError(409, "Time entry was changed by another request");
+    }
+    if (result.count !== 1 && isAdmin(auth)) {
+      await tx.timeEntry.updateMany({
+        where: tenantWhere(auth.companyId, { id }),
+        data: { deletedAt: new Date() },
+      });
+    }
+
+    await tx.timeEntryPart.updateMany({
+      where: tenantWhere(auth.companyId, { timeEntryId: id }),
+      data: { deletedAt: new Date() },
+    });
+
+    await recordAuditLog({
+      tx,
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: "delete",
+      entityType: "time_entry",
+      entityId: id,
+      machineId: entry.machineId,
+      taskId: entry.taskId,
+      details: { soft: true },
+      ...auditCtx(req),
+    });
+  });
+
+  return { id, deleted: true };
 };
 
 module.exports = {
@@ -739,4 +1096,10 @@ module.exports = {
   getTimeEntry,
   listHistoryForMachine,
   listHistoryForTask,
+  listTimeEntries,
+  createManualTimeEntry,
+  batchApproveTimeEntries,
+  archiveTimeEntry,
+  unarchiveTimeEntry,
+  deleteTimeEntry,
 };

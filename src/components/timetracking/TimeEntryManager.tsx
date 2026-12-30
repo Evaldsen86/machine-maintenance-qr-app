@@ -51,7 +51,14 @@ import {
   saveTimeEntry,
   deleteTimeEntry,
   archiveTimeEntry,
+  approveTimeEntryOnApi,
+  rejectTimeEntryOnApi,
+  batchApproveTimeEntriesOnApi,
+  archiveTimeEntryOnApi,
+  deleteTimeEntryOnApi,
+  patchTimeEntryOnApi,
 } from '@/utils/timeEntryUtils';
+import { isApiConfigured } from '@/lib/apiClient';
 import { useInventory } from '@/hooks/useInventory';
 import { restoreInventoryForDeletedTimeEntry } from '@/utils/inventoryPartUsage';
 import TimeEntryEditDialog from './TimeEntryEditDialog';
@@ -66,6 +73,7 @@ type StatusFilter = 'all' | 'completed' | 'approved' | 'rejected';
 const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh }) => {
   const { user, hasPermission } = useAuth();
   const { changeQuantity } = useInventory();
+  const apiMode = isApiConfigured();
   const isLeaderOrAdmin = hasPermission('admin') || hasPermission('leader');
 
   const [search, setSearch] = useState('');
@@ -108,8 +116,22 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
   const canApprove = (entry: TimeEntry) =>
     isLeaderOrAdmin && entry.status === 'completed';
 
-  const handleApprove = (entry: TimeEntryWithMachine) => {
+  const handleApprove = async (entry: TimeEntryWithMachine) => {
     if (!user) return;
+    if (apiMode) {
+      try {
+        await approveTimeEntryOnApi(entry.id);
+        onRefresh();
+        toast({ title: 'Godkendt', description: `Tid for ${entry.userName} er godkendt.` });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Godkendelse fejlede',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke godkendelsen.',
+        });
+      }
+      return;
+    }
     const updated: TimeEntry = {
       ...entry,
       status: 'approved',
@@ -121,8 +143,22 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
     toast({ title: 'Godkendt', description: `Tid for ${entry.userName} er godkendt.` });
   };
 
-  const handleReject = (entry: TimeEntryWithMachine) => {
+  const handleReject = async (entry: TimeEntryWithMachine) => {
     if (!user) return;
+    if (apiMode) {
+      try {
+        await rejectTimeEntryOnApi(entry.id, 'Afvist fra oversigten');
+        onRefresh();
+        toast({ title: 'Afvist', description: `Tid for ${entry.userName} er afvist.` });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Afvisning fejlede',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke afvisningen.',
+        });
+      }
+      return;
+    }
     const updated: TimeEntry = {
       ...entry,
       status: 'rejected',
@@ -134,11 +170,38 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
     toast({ title: 'Afvist', description: `Tid for ${entry.userName} er afvist.` });
   };
 
-  const handleBatchApprove = () => {
+  const handleBatchApprove = async () => {
     if (!user) return;
     const toApprove = filtered.filter(
       (e) => selectedIds.has(e.id) && e.status === 'completed'
     );
+    if (apiMode) {
+      try {
+        const result = await batchApproveTimeEntriesOnApi(toApprove.map((e) => e.id));
+        setSelectedIds(new Set());
+        onRefresh();
+        const approvedCount = result.approved?.length ?? 0;
+        if (approvedCount === 0) {
+          toast({
+            variant: 'destructive',
+            title: 'Batch godkendelse fejlede',
+            description: 'Ingen registreringer blev godkendt på serveren.',
+          });
+          return;
+        }
+        toast({
+          title: 'Batch godkendt',
+          description: `${approvedCount} registreringer er godkendt.`,
+        });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Batch godkendelse fejlede',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke godkendelserne.',
+        });
+      }
+      return;
+    }
     toApprove.forEach((entry) => {
       saveTimeEntry({
         ...entry,
@@ -155,8 +218,22 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
     });
   };
 
-  const handleArchive = (entry: TimeEntryWithMachine) => {
+  const handleArchive = async (entry: TimeEntryWithMachine) => {
     if (!user) return;
+    if (apiMode) {
+      try {
+        await archiveTimeEntryOnApi(entry.id);
+        onRefresh();
+        toast({ title: 'Arkiveret', description: 'Tidsregistreringen er flyttet til arkiv.' });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Arkivering fejlede',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke arkiveringen.',
+        });
+      }
+      return;
+    }
     archiveTimeEntry(entry, user.name);
     onRefresh();
     toast({ title: 'Arkiveret', description: 'Tidsregistreringen er flyttet til arkiv.' });
@@ -165,15 +242,33 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
   const handleDelete = async () => {
     if (!deleteTarget) return;
 
-    try {
-      await restoreInventoryForDeletedTimeEntry(deleteTarget, changeQuantity);
-    } catch (error) {
-      console.error('Error restoring inventory:', error);
-      toast({
-        variant: 'destructive',
-        title: 'Lagerfejl',
-        description: 'Kunne ikke tilbageføre reservedele til lageret.',
-      });
+    if (!apiMode) {
+      try {
+        await restoreInventoryForDeletedTimeEntry(deleteTarget, changeQuantity);
+      } catch (error) {
+        console.error('Error restoring inventory:', error);
+        toast({
+          variant: 'destructive',
+          title: 'Lagerfejl',
+          description: 'Kunne ikke tilbageføre reservedele til lageret.',
+        });
+        return;
+      }
+    }
+
+    if (apiMode) {
+      try {
+        await deleteTimeEntryOnApi(deleteTarget.id);
+        setDeleteTarget(null);
+        onRefresh();
+        toast({ title: 'Slettet', description: 'Tidsregistreringen er slettet.' });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Sletning fejlede',
+          description: error instanceof Error ? error.message : 'Serveren slettede ikke registreringen.',
+        });
+      }
       return;
     }
 
@@ -436,7 +531,26 @@ const TimeEntryManager: React.FC<TimeEntryManagerProps> = ({ entries, onRefresh 
         entry={editingEntry}
         open={!!editingEntry}
         onOpenChange={(open) => !open && setEditingEntry(null)}
-        onSave={(updated) => {
+        onSave={async (updated) => {
+          if (apiMode) {
+            try {
+              await patchTimeEntryOnApi(updated.id, {
+                description: updated.description,
+                technicianNotes: updated.notes,
+                startTime: updated.startTime,
+                ...(updated.endTime ? { endTime: updated.endTime } : {}),
+              });
+              onRefresh();
+              toast({ title: 'Opdateret', description: 'Tidsregistreringen er gemt.' });
+            } catch (error) {
+              toast({
+                variant: 'destructive',
+                title: 'Gemning fejlede',
+                description: error instanceof Error ? error.message : 'Serveren gemte ikke ændringen.',
+              });
+            }
+            return;
+          }
           saveTimeEntry(updated);
           onRefresh();
           toast({ title: 'Opdateret', description: 'Tidsregistreringen er gemt.' });
