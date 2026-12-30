@@ -638,4 +638,192 @@ describeDb("Adjustment API (integration)", () => {
     expect(unchanged.body.data.invoiceNumber).toBe(finalized.body.data.invoiceNumber);
     expect(Number(unchanged.body.data.items[0].quantity)).toBe(60);
   });
+
+  test("a later payroll adjustment cannot be exported without every earlier unapplied adjustment", async () => {
+    const entry = await approvedEntry(A, {
+      startTime: new Date("2024-01-08T08:00:00.000Z"),
+      durationMinutes: 90,
+      description: "Fiktiv tid til senere lønrettelse",
+    });
+    const { exportRow } = await finalizePayroll(A.admin.jwt, entry, "2024-01-01", "2024-01-31");
+    const first = await api("post", "/financial-adjustments", A.admin.jwt).send({
+      timeEntryId: entry.id,
+      domain: "payroll",
+      correctedMinutes: 60,
+      reason: "Første fiktive lønrettelse",
+    });
+    expect(first.status).toBe(201);
+    const second = await api("post", "/financial-adjustments", A.admin.jwt).send({
+      timeEntryId: entry.id,
+      domain: "payroll",
+      correctedMinutes: 50,
+      reason: "Anden fiktive lønrettelse",
+    });
+    expect(second.status).toBe(201);
+    expect(second.body.data.originalMinutes).toBe(60);
+    expect(second.body.data.minutesDelta).toBe(-10);
+
+    const laterOnly = await api("post", "/payroll-periods", A.admin.jwt).send({ periodStart: "2024-02-01", periodEnd: "2024-02-29" });
+    const laterDraft = await api("post", "/payroll-exports", A.admin.jwt).send({ payrollPeriodId: laterOnly.body.data.id });
+    const onlySecond = await api("post", `/payroll-exports/${laterDraft.body.data.id}/adjustments`, A.admin.jwt).send({
+      adjustmentIds: [second.body.data.id],
+    });
+    expect(onlySecond.status).toBe(409);
+    const stillOriginal = await api("get", `/payroll-exports/${exportRow.id}`, A.admin.jwt);
+    expect(stillOriginal.body.data.totalMinutes).toBe(90);
+
+    const both = await api("post", `/payroll-exports/${laterDraft.body.data.id}/adjustments`, A.admin.jwt).send({
+      adjustmentIds: [first.body.data.id, second.body.data.id],
+    });
+    expect(both.status).toBe(200);
+    const finalized = await api("post", `/payroll-exports/${laterDraft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalized.status).toBe(200);
+    const adjustmentMinutes = finalized.body.data.lines.reduce((sum, line) => sum + Number(line.minutes), 0);
+    expect(adjustmentMinutes).toBe(-40);
+    expect(90 + adjustmentMinutes).toBe(50);
+    const originalAgain = await api("get", `/payroll-exports/${exportRow.id}`, A.admin.jwt);
+    expect(originalAgain.body.data.totalMinutes).toBe(90);
+
+    const reservedEntry = await approvedEntry(A, {
+      startTime: new Date("2024-03-08T08:00:00.000Z"),
+      durationMinutes: 90,
+      description: "Fiktiv tid med reserveret første rettelse",
+    });
+    await finalizePayroll(A.admin.jwt, reservedEntry, "2024-03-01", "2024-03-31");
+    const reservedFirst = await api("post", "/financial-adjustments", A.admin.jwt).send({
+      timeEntryId: reservedEntry.id,
+      domain: "payroll",
+      correctedMinutes: 60,
+      reason: "Fiktiv reserveret første rettelse",
+    });
+    expect(reservedFirst.status).toBe(201);
+    const holdPeriod = await api("post", "/payroll-periods", A.admin.jwt).send({ periodStart: "2024-04-01", periodEnd: "2024-04-30" });
+    const holdDraft = await api("post", "/payroll-exports", A.admin.jwt).send({ payrollPeriodId: holdPeriod.body.data.id });
+    const held = await api("post", `/payroll-exports/${holdDraft.body.data.id}/adjustments`, A.admin.jwt).send({
+      adjustmentIds: [reservedFirst.body.data.id],
+    });
+    expect(held.status).toBe(200);
+    const reservedSecond = await api("post", "/financial-adjustments", A.admin.jwt).send({
+      timeEntryId: reservedEntry.id,
+      domain: "payroll",
+      correctedMinutes: 50,
+      reason: "Fiktiv senere rettelse mens første er reserveret",
+    });
+    expect(reservedSecond.status).toBe(201);
+    const otherPeriod = await api("post", "/payroll-periods", A.admin.jwt).send({ periodStart: "2024-05-01", periodEnd: "2024-05-31" });
+    const otherDraft = await api("post", "/payroll-exports", A.admin.jwt).send({ payrollPeriodId: otherPeriod.body.data.id });
+    const split = await api("post", `/payroll-exports/${otherDraft.body.data.id}/adjustments`, A.admin.jwt).send({
+      adjustmentIds: [reservedSecond.body.data.id],
+    });
+    expect(split.status).toBe(409);
+    const together = await api("post", `/payroll-exports/${holdDraft.body.data.id}/adjustments`, A.admin.jwt).send({
+      adjustmentIds: [reservedSecond.body.data.id],
+    });
+    expect(together.status).toBe(200);
+    const reservedFinal = await api("post", `/payroll-exports/${holdDraft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(reservedFinal.status).toBe(200);
+    const reservedNet = reservedFinal.body.data.lines.reduce((sum, line) => sum + Number(line.minutes), 0);
+    expect(90 + reservedNet).toBe(50);
+  });
+
+  test("a later billing correction uses minutes actually billed", async () => {
+    const entry = await approvedEntry(A, {
+      startTime: new Date("2024-06-08T08:00:00.000Z"),
+      durationMinutes: 60,
+      billableMinutes: 60,
+      hourlyRateCustomer: 800,
+      description: "Fiktiv faktura 60 30 50",
+    });
+    const item = await uninvoicedFor(A.admin.jwt, entry.id);
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    const finalized = await api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalized.status).toBe(200);
+    expect(Number(finalized.body.data.total)).toBe(800);
+
+    const lower = await api("post", "/financial-adjustments", A.admin.jwt).send({
+      timeEntryId: entry.id,
+      domain: "billing",
+      correctedMinutes: 30,
+      reason: "Fiktiv faktureringsrettelse til 30",
+    });
+    expect(lower.status).toBe(201);
+    const raise = await api("post", "/financial-adjustments", A.admin.jwt).send({
+      timeEntryId: entry.id,
+      domain: "billing",
+      correctedMinutes: 50,
+      reason: "Fiktiv faktureringsrettelse til 50",
+    });
+    expect(raise.status).toBe(201);
+    expect(raise.body.data.billingOriginalMinutes).toBe(60);
+    expect(raise.body.data.billingMinutesDelta).toBe(-10);
+
+    const ready = await api("get", "/billing/uninvoiced", A.admin.jwt);
+    const extras = ready.body.data.filter((row) => row.source?.timeEntryId === entry.id && row.adjustmentId);
+    expect(extras).toHaveLength(0);
+    const original = await api("get", `/invoices/${draft.body.data.id}`, A.admin.jwt);
+    expect(original.body.data.invoiceNumber).toBe(finalized.body.data.invoiceNumber);
+    expect(Number(original.body.data.total)).toBe(800);
+    expect(Number(original.body.data.items[0].quantity)).toBe(60);
+
+    const above = await api("post", "/financial-adjustments", A.admin.jwt).send({
+      timeEntryId: entry.id,
+      domain: "billing",
+      correctedMinutes: 80,
+      reason: "Fiktiv faktureringsrettelse til 80",
+    });
+    expect(above.status).toBe(201);
+    expect(above.body.data.billingOriginalMinutes).toBe(60);
+    expect(above.body.data.billingMinutesDelta).toBe(20);
+    const readyAfter = await api("get", "/billing/uninvoiced", A.admin.jwt);
+    const extraMinutes = readyAfter.body.data
+      .filter((row) => row.source?.timeEntryId === entry.id && row.adjustmentId)
+      .reduce((sum, row) => sum + Number(row.quantity), 0);
+    expect(extraMinutes).toBe(20);
+  });
+
+  test("a downward billing correction stops a reserved extra draft from finalizing", async () => {
+    const entry = await approvedEntry(A, {
+      startTime: new Date("2024-07-08T08:00:00.000Z"),
+      durationMinutes: 60,
+      billableMinutes: 60,
+      hourlyRateCustomer: 800,
+      description: "Fiktiv faktura med reserveret ekstra",
+    });
+    const item = await uninvoicedFor(A.admin.jwt, entry.id);
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    const finalized = await api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalized.status).toBe(200);
+
+    const increase = await api("post", "/financial-adjustments", A.admin.jwt).send({
+      timeEntryId: entry.id,
+      domain: "billing",
+      correctedMinutes: 75,
+      reason: "Fiktiv forøgelse til 75",
+    });
+    expect(increase.status).toBe(201);
+    const ready = await api("get", "/billing/uninvoiced", A.admin.jwt);
+    const extra = ready.body.data.find((row) => row.adjustmentId === increase.body.data.id);
+    expect(extra).toBeTruthy();
+    expect(Number(extra.quantity)).toBe(15);
+    const extraDraft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [extra.id] });
+    expect(extraDraft.status).toBe(201);
+
+    const downward = await api("post", "/financial-adjustments", A.admin.jwt).send({
+      timeEntryId: entry.id,
+      domain: "billing",
+      correctedMinutes: 50,
+      reason: "Fiktiv nedadgående rettelse til 50",
+    });
+    expect(downward.status).toBe(201);
+    const finalizeExtra = await api("post", `/invoices/${extraDraft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalizeExtra.status).toBe(409);
+    const reserved = await api("get", `/invoices/${extraDraft.body.data.id}`, A.admin.jwt);
+    expect(reserved.body.data.status).toBe("draft");
+    expect((reserved.body.data.items || []).reduce((sum, line) => sum + Number(line.quantity), 0)).toBe(0);
+
+    const original = await api("get", `/invoices/${draft.body.data.id}`, A.admin.jwt);
+    expect(original.body.data.invoiceNumber).toBe(finalized.body.data.invoiceNumber);
+    expect(Number(original.body.data.total)).toBe(800);
+    expect(Number(original.body.data.items[0].quantity)).toBe(60);
+  });
 });

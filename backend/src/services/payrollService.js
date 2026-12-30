@@ -34,6 +34,34 @@ const requireExportPayroll = (auth) => {
 
 const isUniqueConflict = (err) => err && err.code === "P2002";
 
+const assertEarlierPayrollAdjustmentsIncluded = async (tx, companyId, exportId, adjustment) => {
+  if (!adjustment?.payrollExportLineId) return;
+  const earlier = await tx.financialAdjustment.findMany({
+    where: {
+      companyId,
+      payrollExportLineId: adjustment.payrollExportLineId,
+      domain: { in: ["payroll", "both"] },
+      OR: [
+        { createdAt: { lt: adjustment.createdAt } },
+        { createdAt: adjustment.createdAt, id: { lt: adjustment.id } },
+      ],
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  const onExport = await tx.payrollExportLine.findMany({
+    where: { companyId, payrollExportId: exportId, kind: "adjustment", releasedAt: null },
+    select: { adjustmentId: true },
+  });
+  const included = new Set(onExport.map((row) => row.adjustmentId).filter(Boolean));
+  for (const row of earlier) {
+    if (row.resultPayrollExportLineId || row.status === "applied") continue;
+    if (row.minutesDelta === 0 && Number(row.amountDelta || 0) === 0) continue;
+    if (!included.has(row.id)) {
+      throw new ApiError(409, "Earlier payroll adjustments for this export line must be included in the same export");
+    }
+  }
+};
+
 const lockCompanyPayroll = (tx, companyId) =>
   tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`payroll:${companyId}`}, 0))`;
 
@@ -541,6 +569,16 @@ const addAdjustmentLines = async (auth, exportId, body, req) => {
         });
       }
 
+      const reservedAdjustments = await tx.payrollExportLine.findMany({
+        where: { companyId: auth.companyId, payrollExportId: exp.id, kind: "adjustment", releasedAt: null },
+      });
+      for (const line of reservedAdjustments) {
+        const adjustment = await tx.financialAdjustment.findFirst({
+          where: { id: line.adjustmentId, companyId: auth.companyId },
+        });
+        await assertEarlierPayrollAdjustmentsIncluded(tx, auth.companyId, exp.id, adjustment);
+      }
+
       const row = await refreshExportTotals(tx, auth.companyId, exp.id);
       await recordAuditLog({
         tx,
@@ -664,6 +702,7 @@ const finalizeExport = async (auth, exportId, req) => {
         where: { id: line.adjustmentId, companyId: auth.companyId },
       });
       if (!adjustment) throw new ApiError(409, "Adjustment is missing");
+      await assertEarlierPayrollAdjustmentsIncluded(tx, auth.companyId, exp.id, adjustment);
       if (adjustment.resultPayrollExportLineId && adjustment.resultPayrollExportLineId !== line.id) {
         throw new ApiError(409, "Adjustment minutes are already reserved or exported");
       }

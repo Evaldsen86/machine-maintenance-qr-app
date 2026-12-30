@@ -532,6 +532,13 @@ const PayrollApiManager = () => {
     }
   };
 
+  const correctedPayrollBalance = (line: PayrollLine) => {
+    const latest = adjustments.find(
+      (row) => row.timeEntryId === line.timeEntryId && (row.domain === 'payroll' || row.domain === 'both')
+    );
+    return latest ? latest.correctedMinutes : line.minutes;
+  };
+
   const submitAdjustment = async () => {
     if (!adjustLine) return;
     const reason = adjustReason.trim();
@@ -766,7 +773,7 @@ const PayrollApiManager = () => {
                             onClick={() => {
                               setAdjustLine(line);
                               setAdjustKind('correction');
-                              setAdjustMinutes(String(line.minutes));
+                              setAdjustMinutes(String(correctedPayrollBalance(line)));
                               setAdjustReason('');
                             }}
                           >
@@ -801,7 +808,7 @@ const PayrollApiManager = () => {
           <CardHeader>
             <CardTitle>Justér eksporteret tid</CardTitle>
             <CardDescription>
-              Original: {adjustLine.userName} · {adjustLine.minutes} minutter. Den afsluttede eksport ændres ikke.
+              Original eksport: {adjustLine.userName} · {adjustLine.minutes} minutter. Korrigeret saldo: {correctedPayrollBalance(adjustLine)} minutter. Den afsluttede eksport ændres ikke.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">

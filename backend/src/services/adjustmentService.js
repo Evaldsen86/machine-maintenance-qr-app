@@ -185,33 +185,92 @@ const priorAdjustments = async (tx, companyId, timeEntryId, domains, link) =>
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
 
-const reduceUnallocatedBilling = async (tx, companyId, timeEntryId, minutesToRemove) => {
-  let left = minutesToRemove;
+const FINAL_INVOICE_STATUSES = ["finalized", "sent", "paid"];
+const DRAFT_INVOICE_STATUSES = ["draft", "pending_approval"];
+
+const invoiceIsFinal = (invoice) =>
+  Boolean(invoice) && !invoice.deletedAt && invoice.kind === "invoice" && FINAL_INVOICE_STATUSES.includes(invoice.status);
+
+const invoiceIsDraft = (invoice) =>
+  Boolean(invoice) && !invoice.deletedAt && invoice.kind === "invoice" && DRAFT_INVOICE_STATUSES.includes(invoice.status);
+
+const readBillingPosition = async (tx, companyId, billed) => {
+  const originalMinutes = Number(billed.allocation?.quantity ?? billed.invoiceLine.quantity);
   const items = await tx.billableItem.findMany({
-    where: { companyId, timeEntryId, adjustmentId: { not: null }, voidedAt: null },
-    include: { allocations: { where: { releasedAt: null } } },
+    where: { companyId, timeEntryId: billed.item.timeEntryId, adjustmentId: { not: null }, voidedAt: null },
+    include: {
+      allocations: {
+        where: { releasedAt: null },
+        include: { invoiceLine: { include: { invoice: true } } },
+      },
+    },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
+  let finalizedExtra = 0;
+  const outstanding = [];
   for (const item of items) {
+    const finalized = (item.allocations || []).find((row) => invoiceIsFinal(row.invoiceLine?.invoice));
+    if (finalized) finalizedExtra += Number(finalized.quantity || item.quantity);
+    else outstanding.push(item);
+  }
+  const outstandingMinutes = outstanding.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+  return {
+    originalMinutes,
+    finalizedMinutes: originalMinutes + finalizedExtra,
+    outstandingMinutes,
+    positionMinutes: originalMinutes + finalizedExtra + outstandingMinutes,
+    outstanding,
+  };
+};
+
+const refreshDraftInvoiceTotals = async (tx, invoiceId) => {
+  const remaining = await tx.invoiceLine.findMany({ where: { invoiceId } });
+  const subtotal = remaining.reduce((sum, row) => money(sum + Number(row.lineTotal)), 0);
+  await tx.invoice.update({
+    where: { id: invoiceId },
+    data: { subtotalAmount: subtotal, totalAmount: subtotal },
+  });
+};
+
+const reduceOutstandingBilling = async (tx, companyId, outstanding, minutesToRemove) => {
+  let left = minutesToRemove;
+  for (const item of outstanding) {
     if (left <= 0) break;
-    const allocated = (item.allocations || []).reduce((sum, row) => sum + Number(row.quantity || 0), 0);
-    const free = Number(item.quantity) - allocated;
-    if (free <= 0) continue;
-    const take = Math.min(free, left);
-    const nextQuantity = Number(item.quantity) - take;
-    if (nextQuantity <= 0 && allocated === 0) {
+    const currentQuantity = Number(item.quantity || 0);
+    if (currentQuantity <= 0) continue;
+    const take = Math.min(currentQuantity, left);
+    const nextQuantity = currentQuantity - take;
+    const draftAllocations = (item.allocations || []).filter((row) => invoiceIsDraft(row.invoiceLine?.invoice));
+    const finalizedAllocations = (item.allocations || []).filter((row) => invoiceIsFinal(row.invoiceLine?.invoice));
+    if (finalizedAllocations.length > 0) continue;
+
+    if (nextQuantity <= 0) {
+      for (const allocation of draftAllocations) {
+        await tx.billingAllocation.delete({ where: { id: allocation.id } });
+        await tx.invoiceLine.delete({ where: { id: allocation.invoiceLineId } });
+        await refreshDraftInvoiceTotals(tx, allocation.invoiceLine.invoiceId);
+      }
       await tx.billableItem.update({
         where: { id: item.id },
         data: { voidedAt: new Date() },
       });
     } else {
+      const nextAmount = timeAmount(nextQuantity, item.unitPrice);
       await tx.billableItem.update({
         where: { id: item.id },
-        data: {
-          quantity: nextQuantity,
-          amount: timeAmount(nextQuantity, item.unitPrice),
-        },
+        data: { quantity: nextQuantity, amount: nextAmount },
       });
+      for (const allocation of draftAllocations) {
+        await tx.billingAllocation.update({
+          where: { id: allocation.id },
+          data: { quantity: nextQuantity, amount: nextAmount },
+        });
+        await tx.invoiceLine.update({
+          where: { id: allocation.invoiceLineId },
+          data: { quantity: nextQuantity, lineTotal: nextAmount },
+        });
+        await refreshDraftInvoiceTotals(tx, allocation.invoiceLine.invoiceId);
+      }
     }
     left -= take;
   }
@@ -254,7 +313,8 @@ const createAdjustment = async (auth, body, req) => {
       throw new ApiError(409, "Billing adjustment requires a billed time entry");
     }
 
-    const billedMinutes = billed?.invoiceLine ? Number(billed.invoiceLine.quantity) : null;
+    const billingPosition =
+      domain === "payroll" || !billed?.invoiceLine ? null : await readBillingPosition(tx, auth.companyId, billed);
     const payrollBaseMinutes = exportedLine ? exportedLine.minutes : approvedMinutesFromEntry(entry);
     const priorPayroll =
       domain === "billing" || !exportedLine
@@ -262,16 +322,10 @@ const createAdjustment = async (auth, body, req) => {
         : await priorAdjustments(tx, auth.companyId, entry.id, ["payroll", "both"], {
             payrollExportLineId: exportedLine.id,
           });
-    const priorBilling =
-      domain === "payroll" || !billed?.invoiceLine
-        ? []
-        : await priorAdjustments(tx, auth.companyId, entry.id, ["billing", "both"], {
-            invoiceLineId: billed.invoiceLine.id,
-          });
     const lastPayroll = priorPayroll[priorPayroll.length - 1] || null;
-    const lastBilling = priorBilling[priorBilling.length - 1] || null;
+    // A chained payroll correction uses the last recorded target only because export requires that earlier correction in the same export.
     const payrollBaselineMinutes = lastPayroll ? lastPayroll.correctedMinutes : payrollBaseMinutes;
-    const billingBaselineMinutes = lastBilling ? lastBilling.correctedMinutes : billedMinutes;
+    const billingBaselineMinutes = billingPosition ? billingPosition.positionMinutes : null;
     const originalMinutes = domain === "billing" ? billingBaselineMinutes : payrollBaselineMinutes;
     if (originalMinutes == null || !Number.isFinite(Number(originalMinutes))) {
       throw new ApiError(409, "Original minutes are missing");
@@ -356,8 +410,12 @@ const createAdjustment = async (auth, body, req) => {
       });
     }
 
-    if ((domain === "billing" || domain === "both") && billingMinutesDelta < 0) {
-      await reduceUnallocatedBilling(tx, auth.companyId, entry.id, Math.abs(billingMinutesDelta));
+    if ((domain === "billing" || domain === "both") && billingMinutesDelta < 0 && billingPosition) {
+      const targetOutstanding = Math.max(0, correctedMinutes - billingPosition.finalizedMinutes);
+      const minutesToRemove = billingPosition.outstandingMinutes - targetOutstanding;
+      if (minutesToRemove > 0) {
+        await reduceOutstandingBilling(tx, auth.companyId, billingPosition.outstanding, minutesToRemove);
+      }
     }
 
     if ((domain === "billing" || domain === "both") && billingMinutesDelta > 0 && billed?.item) {

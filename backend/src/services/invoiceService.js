@@ -1029,6 +1029,56 @@ const removeDraftLine = async (auth, id, lineId, req) => {
   return serializeInvoice(await loadInvoice(auth.companyId, id), auth);
 };
 
+const assertAdjustmentExtraWithinBilledBalance = async (tx, companyId, item) => {
+  const latest = await tx.financialAdjustment.findFirst({
+    where: {
+      companyId,
+      timeEntryId: item.timeEntryId,
+      domain: { in: ["billing", "both"] },
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+  if (!latest) return;
+
+  const original = await tx.billableItem.findFirst({
+    where: { companyId, timeEntryId: item.timeEntryId, adjustmentId: null, voidedAt: null },
+    include: {
+      allocations: {
+        where: { releasedAt: null },
+        include: { invoiceLine: { include: { invoice: true } } },
+      },
+    },
+  });
+  const originalFinal = (original?.allocations || []).find((row) => {
+    const invoice = row.invoiceLine?.invoice;
+    return invoice && !invoice.deletedAt && invoice.kind === "invoice" && isFinalizedStatus(invoice.status);
+  });
+  if (!originalFinal) return;
+
+  const extras = await tx.billableItem.findMany({
+    where: { companyId, timeEntryId: item.timeEntryId, adjustmentId: { not: null }, voidedAt: null },
+    include: {
+      allocations: {
+        where: { releasedAt: null },
+        include: { invoiceLine: { include: { invoice: true } } },
+      },
+    },
+  });
+  let finalizedExtra = 0;
+  for (const extra of extras) {
+    if (extra.id === item.id) continue;
+    const finalized = (extra.allocations || []).find((row) => {
+      const invoice = row.invoiceLine?.invoice;
+      return invoice && !invoice.deletedAt && invoice.kind === "invoice" && isFinalizedStatus(invoice.status);
+    });
+    if (finalized) finalizedExtra += Number(finalized.quantity || extra.quantity);
+  }
+  const billedAfter = Number(originalFinal.quantity || 0) + finalizedExtra + Number(item.quantity || 0);
+  if (billedAfter > Number(latest.correctedMinutes)) {
+    throw new ApiError(409, "Draft minutes exceed the corrected billed balance");
+  }
+};
+
 const timeLineIsCurrent = (line, item) => {
   if (!item?.timeEntryId) return true;
   if (item.adjustmentId) {
@@ -1066,11 +1116,14 @@ const finalizeInvoice = async (auth, id, req) => {
             where: { id: allocation.billableItemId, companyId: auth.companyId },
             include: { timeEntry: true, timeEntryPart: true, stockMovement: true },
           });
-          if (!item || (await sourceUnavailable(tx, auth.companyId, item))) {
+          if (!item || item.voidedAt || (await sourceUnavailable(tx, auth.companyId, item))) {
             throw new ApiError(409, "Source is no longer available for invoicing");
           }
           if (!timeLineIsCurrent(line, item)) {
             throw new ApiError(409, "Billable minutes changed; review the draft before finalizing");
+          }
+          if (item.adjustmentId) {
+            await assertAdjustmentExtraWithinBilledBalance(tx, auth.companyId, item);
           }
         }
       }
