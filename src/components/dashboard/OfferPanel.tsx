@@ -207,7 +207,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     setItems(prev => prev.filter((_, i) => i !== index));
   };
 
-  const handleSaveOffer = () => {
+  const handleSaveOffer = async () => {
     const validItems = items.filter(i => i.description.trim());
     if (!customerName.trim() || !title.trim()) {
       toast({
@@ -231,6 +231,34 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     const machine = machineId ? machines.find(m => m.id === machineId) : undefined;
 
     const justAccepted = status === 'accepted' && (!editingOffer || editingOffer.status !== 'accepted');
+    const offerId = editingOffer?.id || `offer-${Date.now()}`;
+
+    if (justAccepted) {
+      const consumed: string[] = [];
+      for (const p of validParts) {
+        if (!p.inventoryPartId) continue;
+        try {
+          await decreaseQuantity(p.inventoryPartId, p.quantity, {
+            unitSalePrice: p.unitPrice,
+            lineTotal: p.totalPrice ?? p.quantity * p.unitPrice,
+            partName: p.name,
+            partNumber: p.partNumber,
+            offerId,
+          });
+          consumed.push(p.name);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : 'Serveren trak ikke reservedelen fra lageret.';
+          toast({
+            variant: "destructive",
+            title: "Tilbuddet blev ikke accepteret",
+            description: consumed.length > 0
+              ? `${detail} Allerede trukket fra lageret: ${consumed.join(', ')}. Tilbuddet er ikke gemt som accepteret.`
+              : detail,
+          });
+          return;
+        }
+      }
+    }
 
     if (editingOffer) {
       const updated: Offer = {
@@ -248,23 +276,10 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
         parts: validParts.map((p, idx) => ({ ...p, id: p.id || `op-${idx}` })),
       };
       setOffers(prev => prev.map(o => o.id === editingOffer.id ? updated : o));
-      if (justAccepted) {
-        validParts.forEach(p => {
-          if (p.inventoryPartId) {
-            decreaseQuantity(p.inventoryPartId, p.quantity, {
-              unitSalePrice: p.unitPrice,
-              lineTotal: p.totalPrice ?? p.quantity * p.unitPrice,
-              partName: p.name,
-              partNumber: p.partNumber,
-              offerId: updated.id,
-            });
-          }
-        });
-      }
       toast({ title: "Tilbud opdateret", description: `Tilbuddet til ${updated.customerName} er gemt.` });
     } else {
       const newOffer: Offer = {
-        id: `offer-${Date.now()}`,
+        id: offerId,
         offerNumber: getNextOfferNumber(offers),
         title: title.trim(),
         customerName: customerName.trim(),
@@ -279,19 +294,6 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
         parts: validParts.map((p, idx) => ({ ...p, id: p.id || `op-${idx}` })),
       };
       setOffers(prev => [newOffer, ...prev]);
-      if (justAccepted) {
-        validParts.forEach(p => {
-          if (p.inventoryPartId) {
-            decreaseQuantity(p.inventoryPartId, p.quantity, {
-              unitSalePrice: p.unitPrice,
-              lineTotal: p.totalPrice ?? p.quantity * p.unitPrice,
-              partName: p.name,
-              partNumber: p.partNumber,
-              offerId: newOffer.id,
-            });
-          }
-        });
-      }
       toast({ title: "Tilbud oprettet", description: `Tilbuddet til ${newOffer.customerName} er gemt.` });
     }
 

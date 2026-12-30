@@ -277,6 +277,36 @@ describeDb("Inventory API (integration)", () => {
     expect(Number(returns[0].quantityDelta)).toBe(2);
   });
 
+  test("stocktake accepts a Danish decimal quantity and writes a movement", async () => {
+    const part = await createPart(A.warehouse.jwt, { quantity: 10, name: "Fiktiv optælling" });
+    const updated = await api("patch", `/inventory/${part.id}`, A.warehouse.jwt).send({ quantity: "12,5" });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.quantity).toBe(12.5);
+    const movements = await prisma.stockMovement.findMany({
+      where: { inventoryPartId: part.id, type: "adjustment" },
+    });
+    expect(movements).toHaveLength(1);
+    expect(Number(movements[0].quantityDelta)).toBe(2.5);
+    expect(Number(movements[0].quantityAfter)).toBe(12.5);
+  });
+
+  test("listing and releasing a reservation updates available stock", async () => {
+    const part = await createPart(A.warehouse.jwt, { quantity: 6, name: "Fiktiv frigivelse" });
+    const reserved = await api("post", `/inventory/${part.id}/reservations`, A.warehouse.jwt).send({ quantity: 2 });
+    expect(reserved.status).toBe(201);
+    const listed = await api("get", "/inventory/reservations", A.warehouse.jwt);
+    expect(listed.status).toBe(200);
+    expect(listed.body.data.some((row) => row.id === reserved.body.data.id && row.quantity === 2)).toBe(true);
+
+    const released = await api("post", `/inventory/reservations/${reserved.body.data.id}/release`, A.warehouse.jwt).send({});
+    expect(released.status).toBe(200);
+    const after = await api("get", `/inventory/${part.id}`, A.warehouse.jwt);
+    expect(after.body.data.quantityReserved).toBe(0);
+    expect(after.body.data.availableQuantity).toBe(6);
+    const remaining = await api("get", "/inventory/reservations", A.warehouse.jwt);
+    expect(remaining.body.data.some((row) => row.id === reserved.body.data.id)).toBe(false);
+  });
+
   test("direct sale writes a consumption movement and a sale line", async () => {
     const part = await createPart(A.warehouse.jwt, { quantity: 6, name: "Fiktiv filter" });
     const sold = await api("post", `/inventory/${part.id}/consume`, A.warehouse.jwt).send({

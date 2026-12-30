@@ -47,6 +47,7 @@ const Inventory: React.FC = () => {
     parts,
     saleLines,
     movements,
+    reservations,
     addPart,
     updatePart,
     deletePart,
@@ -56,6 +57,7 @@ const Inventory: React.FC = () => {
     searchPartsInDb,
     decreaseQuantity,
     reservePart,
+    releaseReservation,
     useIndexedDb,
   } = useInventory();
   const { machines } = useMachines();
@@ -176,6 +178,19 @@ const Inventory: React.FC = () => {
           description: error instanceof Error ? error.message : "Serveren slettede ikke reservedelen.",
         });
       }
+    }
+  };
+
+  const handleRelease = async (reservationId: string) => {
+    try {
+      await releaseReservation(reservationId);
+      toast({ title: "Reservation frigivet", description: "Den tilgængelige beholdning er opdateret." });
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Reservationen blev ikke frigivet",
+        description: error instanceof Error ? error.message : "Serveren frigav ikke reservationen.",
+      });
     }
   };
 
@@ -516,6 +531,41 @@ const Inventory: React.FC = () => {
                     <Input value={reserveQuantity} onChange={(e) => setReserveQuantity(e.target.value)} />
                   </div>
                   <Button type="button" onClick={handleReserve}>Reserver</Button>
+                </div>
+                <div className="rounded-lg border overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/50">
+                      <tr>
+                        <th className="text-left p-3 font-medium">Aktive reservationer</th>
+                        <th className="text-right p-3 font-medium">Antal</th>
+                        <th className="text-left p-3 font-medium">Tid</th>
+                        <th className="p-3"></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(reservations || []).length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="p-8 text-center text-muted-foreground">Ingen aktive reservationer.</td>
+                        </tr>
+                      ) : (
+                        (reservations || []).map(reservation => {
+                          const part = parts.find(p => p.id === reservation.inventoryPartId);
+                          return (
+                            <tr key={reservation.id} className="border-t">
+                              <td className="p-3">{part?.name || reservation.inventoryPartId}</td>
+                              <td className="p-3 text-right">{reservation.quantity}</td>
+                              <td className="p-3">{new Date(reservation.createdAt).toLocaleString('da-DK')}</td>
+                              <td className="p-3 text-right">
+                                <Button type="button" variant="outline" size="sm" onClick={() => handleRelease(reservation.id)}>
+                                  Frigiv
+                                </Button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
                 </div>
                 <div className="rounded-lg border overflow-x-auto">
                   <table className="w-full text-sm">

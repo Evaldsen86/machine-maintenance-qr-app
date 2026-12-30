@@ -496,6 +496,16 @@ export interface InventoryMovement {
   occurredAt: string;
 }
 
+export interface InventoryReservation {
+  id: string;
+  inventoryPartId: string;
+  quantity: number;
+  status: string;
+  note?: string;
+  createdAt: string;
+  releasedAt?: string | null;
+}
+
 // E-Learning Types
 export type TruckBrand = 'Scania' | 'Volvo' | 'Mercedes' | 'Other';
 export type TruckType = 'tractor' | 'crane_with_lad' | 'hooklift' | 'zepro_lift' | 'garbage_truck' | 'water_truck' | 'sludge_sucker' | 'other';

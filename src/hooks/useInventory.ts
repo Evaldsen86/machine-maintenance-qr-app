@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { InventoryMovement, InventoryPart, InventorySaleLine } from '@/types';
+import { InventoryMovement, InventoryPart, InventoryReservation, InventorySaleLine } from '@/types';
 import * as invDb from '@/lib/inventoryDb';
 import { isApiConfigured } from '@/lib/apiClient';
 import { api } from '@/lib/publicQr';
@@ -24,6 +24,7 @@ export const useInventory = () => {
   const [parts, setParts] = useState<InventoryPart[]>([]);
   const [saleLines, setSaleLines] = useState<InventorySaleLine[]>([]);
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
+  const [reservations, setReservations] = useState<InventoryReservation[]>([]);
   const [useIndexedDb, setUseIndexedDb] = useState(false);
 
   const persistSalesLs = useCallback((lines: InventorySaleLine[]) => {
@@ -31,14 +32,16 @@ export const useInventory = () => {
   }, []);
 
   const reloadFromApi = useCallback(async () => {
-    const [nextParts, nextSales, nextMovements] = await Promise.all([
+    const [nextParts, nextSales, nextMovements, nextReservations] = await Promise.all([
       api<InventoryPart[]>('/inventory'),
       api<InventorySaleLine[]>('/inventory/sale-lines'),
       api<InventoryMovement[]>('/inventory/movements'),
+      api<InventoryReservation[]>('/inventory/reservations'),
     ]);
     setParts(nextParts);
     setSaleLines(nextSales.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)));
     setMovements(nextMovements);
+    setReservations(nextReservations);
   }, []);
 
   useEffect(() => {
@@ -48,6 +51,7 @@ export const useInventory = () => {
         setParts([]);
         setSaleLines([]);
         setMovements([]);
+        setReservations([]);
         return;
       }
       let cancelled = false;
@@ -358,10 +362,17 @@ export const useInventory = () => {
     await reloadFromApi();
   }, [apiMode, reloadFromApi]);
 
+  const releaseReservation = useCallback(async (reservationId: string) => {
+    if (!apiMode) return;
+    await api(`/inventory/reservations/${reservationId}/release`, 'POST', {});
+    await reloadFromApi();
+  }, [apiMode, reloadFromApi]);
+
   return {
     parts,
     saleLines,
     movements,
+    reservations,
     setParts,
     addPart,
     updatePart,
@@ -375,6 +386,7 @@ export const useInventory = () => {
     decreaseQuantity,
     changeQuantity,
     reservePart,
+    releaseReservation,
     useIndexedDb,
     persistPart,
   };
