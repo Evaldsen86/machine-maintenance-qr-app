@@ -105,11 +105,12 @@ describeDb("Invoice API (integration)", () => {
           "authRefreshToken",
           "authSession",
           "billingAllocation",
-          "invoiceLine",
           "billableItem",
           "invoiceTimeLine",
-          "invoice",
           "payrollExportLine",
+          "financialAdjustment",
+          "invoiceLine",
+          "invoice",
           "payrollExport",
           "payrollPeriod",
           "inventorySaleLine",
@@ -678,7 +679,9 @@ describeDb("Invoice API (integration)", () => {
       reason: "Fiktiv senere minutændring",
       billableMinutes: 30,
     });
-    expect(later.status).toBe(200);
+    expect(later.status).toBe(409);
+    const stored = await prisma.timeEntry.findUnique({ where: { id: entry.id } });
+    expect(stored.billableMinutes).toBe(60);
     const invoice = await api("get", `/invoices/${draft.body.data.id}`, A.admin.jwt);
     expect(invoice.status).toBe(200);
     expect(Number(invoice.body.data.items[0].quantity)).toBe(60);

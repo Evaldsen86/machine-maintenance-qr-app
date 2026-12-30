@@ -90,6 +90,7 @@ describeDb("Payroll API (integration)", () => {
           "authRefreshToken",
           "authSession",
           "payrollExportLine",
+          "financialAdjustment",
           "payrollExport",
           "payrollPeriod",
           "timeEntry",

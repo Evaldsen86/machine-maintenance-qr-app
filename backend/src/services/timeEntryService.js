@@ -729,9 +729,20 @@ const patchTimeEntry = async (auth, id, body, req) => {
   return enrichSerializedEntry(updated, auth);
 };
 
+const financialCorrectionLocked = (entry) =>
+  ["exported", "adjusted"].includes(entry.payrollStatus) ||
+  ["billed", "partially_billed"].includes(entry.billingStatus);
+
 const adminOverride = async (auth, id, body, req) => {
   assertAdmin(auth);
   const entry = await loadEntry(auth.companyId, id);
+
+  if (
+    financialCorrectionLocked(entry) &&
+    (body.billableMinutes !== undefined || body.durationMinutes !== undefined || body.breakMinutes !== undefined)
+  ) {
+    throw new ApiError(409, "Exported or billed time must be corrected with an adjustment");
+  }
 
   const data = {};
   if (body.description !== undefined) data.description = body.description;

@@ -9,6 +9,7 @@ const {
   createPeriodBodySchema,
   createExportBodySchema,
   addLinesBodySchema,
+  addAdjustmentsBodySchema,
   lineParamSchema,
 } = require("../../validators/payrollSchemas");
 const payrollService = require("../../services/payrollService");
@@ -68,6 +69,15 @@ exportsRouter.post(
   validate({ params: uuidParamSchema, body: addLinesBodySchema }),
   asyncHandler(async (req, res) => {
     const data = await payrollService.addLines(req.auth, req.params.id, req.body, req);
+    res.json({ success: true, data });
+  })
+);
+
+exportsRouter.post(
+  "/:id/adjustments",
+  validate({ params: uuidParamSchema, body: addAdjustmentsBodySchema }),
+  asyncHandler(async (req, res) => {
+    const data = await payrollService.addAdjustmentLines(req.auth, req.params.id, req.body, req);
     res.json({ success: true, data });
   })
 );
