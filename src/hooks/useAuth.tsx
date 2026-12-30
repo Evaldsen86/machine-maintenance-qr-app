@@ -4,8 +4,8 @@ import { toast } from "@/components/ui/use-toast";
 import {
   apiRequest,
   ApiClientError,
-  getAccessToken,
   isApiConfigured,
+  refreshSession,
   SESSION_EXPIRED_EVENT,
   setAccessToken,
 } from '@/lib/apiClient';
@@ -13,10 +13,11 @@ import { isDemoMode } from '@/lib/appMode';
 
 interface AuthContextType {
   user: User | null;
-  login: (email: string, password: string) => Promise<boolean>;
-  logout: () => void;
+  login: (email: string, password: string, companySlug?: string) => Promise<boolean>;
+  logout: () => Promise<void>;
   isAuthenticated: boolean;
   isLoading: boolean;
+  mustChangePassword: boolean;
   hasPermission: (role: UserRole) => boolean;
   canEditMachine: (machineEditPermissions?: UserRole[]) => boolean;
   canAddServiceRecord: () => boolean;
@@ -26,6 +27,7 @@ interface AuthContextType {
   canManageUsers: () => boolean;
   canAddTask: () => boolean;
   updateUserProfile: (updatedUser: Partial<User>) => void;
+  markPasswordChanged: () => void;
 }
 
 interface ApiUser {
@@ -33,13 +35,14 @@ interface ApiUser {
   email: string;
   fullName: string;
   isCompanyAdmin: boolean;
+  mustChangePassword?: boolean;
   roles?: string[];
   capabilities?: Capabilities;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const ROLE_PRIORITY: UserRole[] = ['admin', 'leader', 'lagermand', 'technician', 'blacksmith', 'mechanic', 'driver', 'customer', 'guest'];
+const ROLE_PRIORITY: UserRole[] = ['admin', 'leader', 'finance', 'lagermand', 'technician', 'blacksmith', 'mechanic', 'driver', 'customer', 'guest'];
 
 const toUser = (apiUser: ApiUser): User => ({
   id: apiUser.id,
@@ -48,9 +51,9 @@ const toUser = (apiUser: ApiUser): User => ({
   role: apiUser.isCompanyAdmin ? 'admin' : ROLE_PRIORITY.find((r) => apiUser.roles?.includes(r)) || 'viewer',
   profileImage: null,
   capabilities: apiUser.capabilities,
+  mustChangePassword: Boolean(apiUser.mustChangePassword),
 });
 
-// Only demo mode trusts a user stored in the browser.
 const readDemoUser = (): User | null => {
   if (!isDemoMode) return null;
   try {
@@ -64,26 +67,37 @@ const readDemoUser = (): User | null => {
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(readDemoUser);
-  const [isLoading, setIsLoading] = useState<boolean>(() => isApiConfigured() && Boolean(getAccessToken()));
+  const [isLoading, setIsLoading] = useState<boolean>(() => isApiConfigured());
   const isAuthenticated = user !== null;
+  const mustChangePassword = Boolean(user?.mustChangePassword);
 
   const clearSession = useCallback(() => {
     setUser(null);
     localStorage.removeItem('user');
+    localStorage.removeItem('maskiina_access_token');
     setAccessToken(null);
   }, []);
 
   useEffect(() => {
     if (isDemoMode) return;
     localStorage.removeItem('user');
+    localStorage.removeItem('maskiina_access_token');
     window.addEventListener(SESSION_EXPIRED_EVENT, clearSession);
-    if (isApiConfigured() && getAccessToken()) {
-      apiRequest<{ user: ApiUser }>('/auth/me')
-        .then((result) => setUser(toUser(result.user)))
+    const publicPage = window.location.pathname.startsWith('/q/');
+    const signedInHint = document.cookie.split(';').some((part) => part.trim().startsWith('maskiina_signed_in='));
+    if (isApiConfigured() && (!publicPage || signedInHint)) {
+      refreshSession()
+        .then(async (ok) => {
+          if (!ok) return;
+          const result = await apiRequest<{ user: ApiUser }>('/auth/me');
+          setUser(toUser(result.user));
+        })
         .catch((error) => {
           if (error instanceof ApiClientError && error.status === 401) clearSession();
         })
         .finally(() => setIsLoading(false));
+    } else {
+      setIsLoading(false);
     }
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, clearSession);
   }, [clearSession]);
@@ -99,18 +113,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return false;
   };
 
-  const login = async (email: string, _password: string): Promise<boolean> => {
+  const login = async (email: string, _password: string, companySlug?: string): Promise<boolean> => {
     if (isApiConfigured()) {
       try {
         const result = await apiRequest<{ token: string; user: ApiUser }>("/auth/login", {
           method: "POST",
-          body: { email, password: _password },
+          body: { email, password: _password, companySlug: companySlug || "default-company" },
           auth: false,
         });
         setAccessToken(result.token);
         return welcome(toUser(result.user));
       } catch (error) {
-        // A failed server login never falls back to a local session.
         if (error instanceof ApiClientError) {
           if (error.status === 429) return fail("For mange forsøg. Vent et kvarter og prøv igen.");
           if (error.status === 400 || error.status === 401) return fail("Ugyldige loginoplysninger. Prøv igen.");
@@ -130,7 +143,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return fail("Login er ikke konfigureret. Kontakt systemadministratoren.");
   };
 
-  const logout = () => {
+  const logout = async () => {
+    if (isApiConfigured()) {
+      try {
+        await apiRequest("/auth/logout", { method: "POST", body: {}, auth: false, retryOnUnauthorized: false });
+      } catch {
+        // The browser session is cleared even if the server call fails.
+      }
+    }
     clearSession();
     toast({
       title: "Logget ud",
@@ -140,7 +160,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const hasPermission = (minRole: UserRole): boolean => {
     if (!user) return false;
-    
+
     const roleHierarchy: Record<UserRole, number> = {
       'viewer': 1,
       'customer': 1,
@@ -150,30 +170,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       'blacksmith': 4,
       'lagermand': 5,
       'leader': 5,
+      'finance': 5,
       'admin': 6,
       'guest': 1
     };
-    
+
     return roleHierarchy[user.role] >= roleHierarchy[minRole];
   };
 
-  const canManageUsers = () => {
-    return user?.role === 'admin';
-  };
-
-  const canAddMachine = () => {
-    return user?.role === 'admin' || user?.role === 'mechanic';
-  };
+  const canManageUsers = () => user?.role === 'admin' || Boolean(user?.capabilities?.manageUsers);
 
   const canEditMachine = (machineEditPermissions?: UserRole[]) => {
     if (!user) return false;
-    
     if (user.role === 'admin') return true;
-    
     if (machineEditPermissions && machineEditPermissions.includes(user.role)) {
       return true;
     }
-    
     return false;
   };
 
@@ -210,6 +222,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
+  const markPasswordChanged = () => {
+    setUser((current) => (current ? { ...current, mustChangePassword: false } : current));
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -218,6 +234,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         logout,
         isAuthenticated,
         isLoading,
+        mustChangePassword,
         hasPermission,
         canEditMachine,
         canAddServiceRecord,
@@ -226,7 +243,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         canUploadDocuments,
         canManageUsers,
         canAddTask,
-        updateUserProfile
+        updateUserProfile,
+        markPasswordChanged,
       }}
     >
       {children}

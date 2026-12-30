@@ -28,6 +28,8 @@ P0 and P1 together are the cost of reaching an internal pilot on PostgreSQL. A n
 | P1-18 Background job worker | Done except `DomainEvent` |
 | P2-10 Automation engine core | First slice done with two time reminders; see [AUTOMATION_ENGINE_DESIGN.md](AUTOMATION_ENGINE_DESIGN.md) |
 | Startup switch to PostgreSQL | `npm start`/`npm run dev` verified; Docker verification stays in P0-5 |
+| P1-1 Session and auth hardening | Done: refresh with rotation and reuse detection, server logout, password change/reset, company-aware login, auth rate limits and security headers |
+| P1-2 User and role administration | Done: role assignment API, finance role, last-admin protection, Danish UI in API mode |
 
 ## P0: Critical blockers
 

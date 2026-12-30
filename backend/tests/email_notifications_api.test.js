@@ -39,7 +39,11 @@ describe("Email notifications API (integration)", () => {
   let techUserId;
 
   const login = async (email) => {
-    const res = await request(app).post("/api/v1/auth/login").send({ email, password });
+    const res = await request(app).post("/api/v1/auth/login").send({
+      companySlug: process.env.SEED_COMPANY_SLUG || "default-company",
+      email,
+      password,
+    });
     expect(res.status).toBe(200);
     return res.body.token;
   };

@@ -45,6 +45,7 @@ const open = async (viewport) => {
 const shot = (page, name) => env.E2E_SHOTS && page.screenshot({ path: `${env.E2E_SHOTS}/${name}.png`, fullPage: true });
 const login = async (page, base, email, password = PASSWORD) => {
   await page.goto(base + '/');
+  if (await page.locator('#company').count()) await page.fill('#company', env.SEED_COMPANY_SLUG || 'default-company');
   await page.fill('#email', email);
   await page.fill('#password', password);
   await page.click('button[type=submit]');
@@ -63,7 +64,7 @@ const manualScan = async (page, value) => {
 
 try {
   assert.ok(PASSWORD, 'E2E_PASSWORD is required');
-  const adminToken = (await call('/auth/login', { method: 'POST', body: { email: ADMIN, password: PASSWORD } })).json.token;
+  const adminToken = (await call('/auth/login', { method: 'POST', body: { companySlug: env.SEED_COMPANY_SLUG || 'default-company', email: ADMIN, password: PASSWORD } })).json.token;
   await call('/qr-codes/settings', { token: adminToken, method: 'PUT', body: { enabled: false, publicFields: ['name', 'category', 'manufacturer', 'model', 'year'] } });
   const suffix = Date.now().toString().slice(-5);
   const name = `DEMO Kranbil ${suffix}`;

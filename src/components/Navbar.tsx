@@ -56,14 +56,15 @@ const Navbar: React.FC = () => {
   const canOpenSettings = isAuthenticated && (user?.role === 'admin' || Boolean(user?.capabilities?.managePublicQr));
   const serverMode = isApiConfigured();
   const canOpenAutomation = serverMode && isAuthenticated && Boolean(user?.capabilities?.readAutomation);
+  const canOpenUsers = isAuthenticated && (isDemoMode ? canManageUsers() : Boolean(user?.capabilities?.manageUsers) || user?.role === 'admin');
   const homeLabel = isDemoMode ? 'Dashboard' : 'Maskiner';
 
   const isActive = (path: string) => {
     return location.pathname === path;
   };
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     navigate('/');
   };
   
@@ -244,8 +245,8 @@ const Navbar: React.FC = () => {
                           Indstillinger
                         </Link>
                       </SheetClose>
-                      {isDemoMode && <SheetClose asChild>
-                        {isDemoMode && <Link 
+                      {canOpenUsers && <SheetClose asChild>
+                        <Link 
                           to="/user-management" 
                           className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm ${
                             isActive('/user-management') 
@@ -255,7 +256,7 @@ const Navbar: React.FC = () => {
                         >
                           <UserCog className="h-4 w-4" />
                           Brugere
-                        </Link>}
+                        </Link>
                       </SheetClose>}
                     </>
                   )}
@@ -365,7 +366,7 @@ const Navbar: React.FC = () => {
                         Indstillinger
                       </div>
                     </Link>
-                    {isDemoMode && <Link 
+                    {canOpenUsers && <Link 
                       to="/user-management" 
                       className={`text-sm font-medium transition-colors hover:text-primary ${
                         isActive('/user-management') ? 'text-primary' : 'text-muted-foreground'
@@ -407,6 +408,12 @@ const Navbar: React.FC = () => {
                     <span>Profil</span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator /></>)}
+                  {serverMode && (
+                    <DropdownMenuItem onClick={() => navigate('/skift-adgangskode')}>
+                      <User className="mr-2 h-4 w-4" />
+                      <span>Skift adgangskode</span>
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onClick={handleLogout}>
                     <LogOut className="mr-2 h-4 w-4" />
                     <span>Log ud</span>

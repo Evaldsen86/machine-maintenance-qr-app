@@ -14,6 +14,7 @@ const Index = () => {
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [companySlug, setCompanySlug] = useState('default-company');
   const [loading, setLoading] = useState(false);
   const [showQrScanner, setShowQrScanner] = useState(false);
   const [activeTab, setActiveTab] = useState('login');
@@ -29,7 +30,7 @@ const Index = () => {
     setLoading(true);
     
     try {
-      const success = await login(email, password);
+      const success = await login(email, password, companySlug);
       if (success) {
         navigate('/dashboard');
       }
@@ -67,6 +68,22 @@ const Index = () => {
             
             <TabsContent value="login" className="space-y-4 animate-slide-up">
               <form onSubmit={handleSubmit} className="space-y-4">
+                {isApiConfigured() && (
+                  <div className="space-y-2">
+                    <label htmlFor="company" className="text-sm font-medium">
+                      Virksomhed
+                    </label>
+                    <Input
+                      id="company"
+                      type="text"
+                      autoComplete="organization"
+                      placeholder="default-company"
+                      value={companySlug}
+                      onChange={(e) => setCompanySlug(e.target.value)}
+                      required
+                    />
+                  </div>
+                )}
                 <div className="space-y-2">
                   <label htmlFor="email" className="text-sm font-medium">
                     Email
@@ -86,9 +103,9 @@ const Index = () => {
                     <label htmlFor="password" className="text-sm font-medium">
                       Adgangskode
                     </label>
-                    <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs">
-                      Glemt adgangskode?
-                    </Button>
+                    {isApiConfigured() && (
+                      <span className="text-xs text-muted-foreground">Kontakt administrator ved glemt adgangskode</span>
+                    )}
                   </div>
                   <Input
                     id="password"

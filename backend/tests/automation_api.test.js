@@ -19,7 +19,7 @@ describeDb("Jobs and automation (integration)", () => {
   const api = (method, path, user) => request(app)[method](`/api/v1${path}`).set("Authorization", `Bearer ${user.token}`);
 
   const tenant = async () => {
-    const { signAccessToken } = require("../src/utils/jwt");
+    const { issueTestAccessToken } = require("./support/issueToken");
     const sfx = crypto.randomBytes(5).toString("hex");
     const company = await prisma.company.create({ data: { name: `Auto ${sfx}`, slug: `auto-${sfx}` } });
     companies.push(company.id);
@@ -28,7 +28,7 @@ describeDb("Jobs and automation (integration)", () => {
       const r = await prisma.role.create({ data: { companyId, code: role, name: role } });
       const u = await prisma.user.create({ data: { companyId, email: `${role}-${sfx}@example.test`, fullName: `${role} ${sfx}`, passwordHash: "x", isCompanyAdmin: role === "admin" } });
       await prisma.userRole.create({ data: { companyId, userId: u.id, roleId: r.id } });
-      return { ...u, token: signAccessToken(u) };
+      return { ...u, token: await issueTestAccessToken(u) };
     };
     return { companyId, admin: await mk("admin"), leader: await mk("leader"), tech: await mk("technician") };
   };
@@ -84,7 +84,7 @@ describeDb("Jobs and automation (integration)", () => {
       await prisma[m].deleteMany({ where });
     }
     await prisma.workerHeartbeat.deleteMany({});
-    for (const m of ["auditLog", "emailOutbox", "companyNotificationSetting", "timeEntry", "userRole", "role", "user"]) await prisma[m].deleteMany({ where });
+    for (const m of ["auditLog", "authRefreshToken", "authSession", "emailOutbox", "companyNotificationSetting", "timeEntry", "userRole", "role", "user"]) await prisma[m].deleteMany({ where });
     await prisma.company.deleteMany({ where: { id: { in: companies } } });
     await prisma.$disconnect();
   });

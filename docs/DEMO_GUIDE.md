@@ -99,7 +99,7 @@ Næste gang er det nok at køre `npm start` i `backend` og gentage trin 5.
 
 ### Afprøvning i Chrome
 
-1. Åbn http://localhost:8081 og log ind som `admin@maskiina.local` med din valgte adgangskode.
+1. Åbn http://localhost:8081 og log ind som `admin@maskiina.local` med din valgte adgangskode. Virksomhedsfeltet skal stå på `default-company`.
 2. Klik **Indstillinger**, slå **Tillad offentlig visning via QR-kode** til, vælg felter og klik **Gem indstillinger**.
 3. Gå til **Maskiner** → **Ny maskine**, udfyld felterne og klik **Gem maskine**. Åbn maskinen.
 4. Klik **Opret QR-kode**.
@@ -131,18 +131,34 @@ npm run worker
 
 I testopsætningen sendes der ingen rigtige e-mails. De står som **Simuleret (testtilstand)**. Hver påmindelse sendes kun én gang. Kør `npm run demo:reminders` igen for at få nye testdata. Tidsregistrering kan endnu ikke oprettes eller godkendes på skærmen, når backenden er tilsluttet.
 
+## Prøv login, log ud og roller
+
+Gør dette, når backenden kører, og `VITE_API_URL` er sat. Demoen uden backend er uændret.
+
+1. Kør `npm run prisma:migrate:local` i `backend`, og start `npm start` igen, hvis du allerede havde en database.
+2. Åbn http://localhost:8081. Udfyld **Virksomhed** `default-company`, **Email** `admin@maskiina.local` og din adgangskode.
+3. Du forbliver logget ind, også efter et kvarter. Genindlæs siden for at tjekke det.
+4. Klik på initialerne øverst til højre og vælg **Log ud**. Prøv derefter at åbne http://localhost:8081/dashboard. Du bliver sendt til login.
+5. Log ind igen som administrator og klik **Brugere**.
+6. Opret fx `DEMO Ny Tekniker` med en midlertidig adgangskode på mindst 12 tegn og rollen **Tekniker**.
+7. Log ud, og log ind som den nye bruger. Du skal vælge en ny adgangskode, før maskinerne vises.
+8. Som administrator kan du fjerne en rolle, deaktivere en bruger eller give en midlertidig adgangskode. Den sidste administrator kan ikke fjernes.
+9. En bruger uden rolle kan logge ind, men ser ingen interne data. Rollen **Økonomi** kan se maskiner, men ikke oprette dem.
+
+Der sendes ingen e-mail ved glemt adgangskode. En administrator nulstiller den i stedet.
+
 ## Det er stadig ufærdigt
 
 | Område | Status |
 |---|---|
 | Login i demoen | Testbrugere uden rigtig adgangskode; slået fra i drift |
-| Lagring | Prototypen gemmer kun i browseren. Med backend vises kun maskiner, QR, automatisering og indstillinger |
+| Lagring | Prototypen gemmer kun i browseren. Med backend vises kun maskiner, QR, automatisering, brugere og indstillinger |
 | Kunder, arbejdsordrer, projekter | Mangler som selvstændige moduler |
 | Løn | Kun skitse; eksporten laver ingen fil |
 | Fakturering | Kladder uden nummer og uden fuld sporbarhed |
 | Service og smøring | Delvist; intervaller er faste |
 | Dokumenter og e-læring | Filer forsvinder ved genindlæsning |
-| Brugerstyring og indstillinger | Gemmes for det meste ikke |
+| Brugerstyring og indstillinger | Brugere og roller gemmes i API-tilstand. Øvrige indstillinger er stadig begrænsede |
 | Indkøb, udlejning, compliance, KPI, AI | Findes ikke; kun beskrevet |
 | Docker-drift og backup | Ikke funktionsdygtigt |
 
@@ -154,7 +170,7 @@ Giv udvikleren `docs/DEVELOPER_HANDOVER.md` og `docs/DEVELOPER_TASK_LIST.md`.
 
 1. **Selv nu:** skift den adgangskode, der tidligere stod i koden, alle steder hvor den bruges.
 2. **Først (P0):** reparere databasemigreringen, få Docker, automatiske tests og backup til at virke.
-3. **Dernæst (P1):** rigtigt login og roller, og flytte maskiner, opgaver og tidsregistrering over på PostgreSQL.
+3. **Dernæst (P1):** flytte maskiner, opgaver og tidsregistrering over på PostgreSQL. Login, log ud og roller er på plads i API-tilstand.
 4. **Økonomi:** adskille status for godkendelse, løn, fakturering og arkiv, og bygge sporbar fakturering efter `docs/FINANCIAL_TRACEABILITY_DESIGN.md`. Hele rækkefølgen står i `docs/ROADMAP.md`.
 
 ### Gode spørgsmål til udvikleren
@@ -166,7 +182,8 @@ Giv udvikleren `docs/DEVELOPER_HANDOVER.md` og `docs/DEVELOPER_TASK_LIST.md`.
 
 ## Hvis noget driller
 - **"Login er ikke konfigureret":** start demoen med `npm run demo`.
-- **Logget ud efter et kvarter:** med backend udløber login efter 15 minutter. Log ind igen.
+- **Logget ud efter et kvarter:** genindlæs siden. Hvis du stadig bliver logget ud, så log ind igen og tjek, at virksomhedsfeltet er udfyldt.
+- **Kan ikke logge ind:** tjek virksomhed, e-mail og adgangskode. Efter mange fejl skal du vente et kvarter.
 - **Forkert side eller gamle data:** genindlæs siden.
 - **Data er væk:** tjek, at du er i samme browserprofil og på samme adresse.
 - **Timerne mangler på opgaven:** beskrivelsen skal indeholde opgavens titel.

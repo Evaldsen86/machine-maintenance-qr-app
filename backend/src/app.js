@@ -12,13 +12,20 @@ const app = express();
 app.disable("x-powered-by");
 if (env.trustProxy > 0) app.set("trust proxy", env.trustProxy);
 
-app.use((_req, res, next) => {
-  res.set({
+app.use((req, res, next) => {
+  const headers = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
     "Cache-Control": "no-store",
-  });
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cross-Origin-Resource-Policy": "same-site",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  };
+  if (env.nodeEnv === "production") {
+    headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+  }
+  res.set(headers);
   next();
 });
 

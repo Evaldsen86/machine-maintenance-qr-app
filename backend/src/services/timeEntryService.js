@@ -7,6 +7,7 @@ const {
   isAdmin,
   isLeader,
   isTechnician,
+  canReadAllTimeEntries,
   TECHNICIAN_EDITABLE_STATUSES,
 } = require("../utils/timeEntryRoles");
 
@@ -58,7 +59,7 @@ const loadEntry = async (companyId, id) => {
 
 const assertOwnOrLeader = (auth, entry) => {
   if (entry.userId === auth.userId) return;
-  if (isLeader(auth)) return;
+  if (canReadAllTimeEntries(auth)) return;
   throw new ApiError(403, "Not allowed to access this time entry");
 };
 
@@ -604,7 +605,7 @@ const listHistoryForMachine = async (auth, machineId, { includeArchived = false 
   if (!machine) throw new ApiError(404, "Machine not found");
 
   const statusFilter = includeArchived ? {} : { status: { not: "archived" } };
-  const scope = isLeader(auth) ? {} : { userId: auth.userId };
+  const scope = canReadAllTimeEntries(auth) ? {} : { userId: auth.userId };
 
   return prisma.timeEntry.findMany({
     where: tenantWhere(auth.companyId, {
@@ -630,7 +631,7 @@ const listHistoryForTask = async (auth, taskId, { includeArchived = false }) => 
   if (!task) throw new ApiError(404, "Task not found");
 
   const statusFilter = includeArchived ? {} : { status: { not: "archived" } };
-  const scope = isLeader(auth) ? {} : { userId: auth.userId };
+  const scope = canReadAllTimeEntries(auth) ? {} : { userId: auth.userId };
 
   return prisma.timeEntry.findMany({
     where: tenantWhere(auth.companyId, {
