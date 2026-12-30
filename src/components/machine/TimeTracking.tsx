@@ -22,6 +22,9 @@ import {
   deleteTimeEntryOnApi,
   patchTimeEntryOnApi,
   submitTimeEntryOnApi,
+  technicianCanEditTimeEntry,
+  adminPatchTimeEntryOnApi,
+  isTimeEntryAwaitingLeaderApproval,
 } from '@/utils/timeEntryUtils';
 import { Play, Square, Edit, Trash2, Check, X, CheckCircle, XCircle } from 'lucide-react';
 import { Badge } from "@/components/ui/badge";
@@ -371,14 +374,25 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
 
     if (apiMode) {
       try {
-        await patchTimeEntryOnApi(activeEntry.id, {
+        const fields = {
           description,
           technicianNotes: notes,
           startTime: updatedStartTime,
           ...(updatedEndTime ? { endTime: updatedEndTime } : {}),
-        });
-        if (updatedEndTime && updatedDuration && updatedDuration > 0) {
-          await submitTimeEntryOnApi(activeEntry.id);
+        };
+        if (usesAdminSave(activeEntry)) {
+          const reason = window.prompt('Angiv begrundelse for admin-rettelse:');
+          if (!reason?.trim()) {
+            toast({
+              variant: 'destructive',
+              title: 'Ingen begrundelse',
+              description: 'Admin-rettelse kræver en begrundelse.',
+            });
+            return;
+          }
+          await adminPatchTimeEntryOnApi(activeEntry.id, { reason: reason.trim(), ...fields });
+        } else {
+          await patchTimeEntryOnApi(activeEntry.id, fields);
         }
         setIsEditing(false);
         setActiveEntry(null);
@@ -556,19 +570,24 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
 
   const canEditEntry = (entry: TimeEntry) => {
     if (!user) return false;
-    if (apiMode) return entry.userId === user.id;
-    if (isLeaderOrAdmin) return true;
-    return entry.userId === user.id || entry.userName === user.name;
+    if (!apiMode) {
+      if (isLeaderOrAdmin) return true;
+      return entry.userId === user.id || entry.userName === user.name;
+    }
+    if (technicianCanEditTimeEntry(entry, user.id)) return true;
+    return hasPermission('admin');
   };
 
-  const canEditHoursForEntry = (entry: TimeEntry) => {
-    if (!user) return false;
-    if (isLeaderOrAdmin) return true;
-    return entry.userId === user.id || entry.userName === user.name;
-  };
+  const usesAdminSave = (entry: TimeEntry) =>
+    apiMode &&
+    hasPermission('admin') &&
+    user &&
+    (entry.userId !== user.id || !technicianCanEditTimeEntry(entry, user.id));
+
+  const canEditHoursForEntry = (entry: TimeEntry) => canEditEntry(entry);
 
   const canApproveEntry = (entry: TimeEntry) => {
-    if (apiMode) return false;
+    if (apiMode) return isLeaderOrAdmin && isTimeEntryAwaitingLeaderApproval(entry);
     return isLeaderOrAdmin && entry.status === 'completed';
   };
 

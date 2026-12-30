@@ -789,14 +789,14 @@ const statusFilterWhere = (status) => {
   }
   if (status === "submitted" || status === "completed") {
     return {
+      OR: [{ approvalStatus: "submitted" }, { status: "submitted" }],
+    };
+  }
+  if (status === "draft") {
+    return {
       OR: [
-        { approvalStatus: "submitted" },
-        { status: "submitted" },
-        {
-          approvalStatus: { in: ["draft", "correction_requested"] },
-          endTime: { not: null },
-          submittedAt: null,
-        },
+        { approvalStatus: { in: ["draft", "correction_requested"] }, endTime: { not: null } },
+        { status: "active", endTime: { not: null }, submittedAt: null },
       ],
     };
   }
@@ -863,16 +863,33 @@ const createManualTimeEntry = async (auth, body, req) => {
     if (!machine) throw new ApiError(404, "Machine not found");
   }
 
+  if (body.customerId) {
+    const customer = await prisma.customer.findFirst({
+      where: tenantWhere(auth.companyId, { id: body.customerId }),
+      select: { id: true },
+    });
+    if (!customer) throw new ApiError(404, "Customer not found");
+  }
+
+  if (body.offerId) {
+    const offer = await prisma.offer.findFirst({
+      where: tenantWhere(auth.companyId, { id: body.offerId }),
+      select: { id: true },
+    });
+    if (!offer) throw new ApiError(404, "Offer not found");
+  }
+
   const startTime = new Date(body.startTime);
   const endTime = new Date(body.endTime);
   const breakMinutes = body.breakMinutes ?? 0;
   const durationMinutes = computeDuration(startTime, endTime, breakMinutes);
-  const { billableMinutes, nonBillableMinutes } = splitBillable(
-    durationMinutes,
-    body.billableMinutes ?? body.nonBillableMinutes != null
-      ? durationMinutes - (body.nonBillableMinutes ?? 0)
-      : durationMinutes
-  );
+  const billableInput =
+    body.billableMinutes !== undefined && body.billableMinutes !== null
+      ? body.billableMinutes
+      : body.nonBillableMinutes != null
+        ? durationMinutes - body.nonBillableMinutes
+        : durationMinutes;
+  const { billableMinutes, nonBillableMinutes } = splitBillable(durationMinutes, billableInput);
 
   const entry = await prisma.$transaction(async (tx) => {
     const created = await tx.timeEntry.create({

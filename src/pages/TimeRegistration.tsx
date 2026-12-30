@@ -11,6 +11,7 @@ import {
   loadAllTimeEntries,
   loadAllTimeEntriesAsync,
   TimeEntryWithMachine,
+  isTimeEntryAwaitingLeaderApproval,
 } from '@/utils/timeEntryUtils';
 import { isApiConfigured } from '@/lib/apiClient';
 import { canRegisterTime } from '@/utils/rolePermissions';
@@ -56,7 +57,7 @@ const TimeRegistration: React.FC = () => {
   }
 
   const isLeaderOrAdmin = user.role === 'admin' || user.role === 'leader';
-  const pendingCount = entries.filter((e) => e.status === 'completed').length;
+  const pendingCount = entries.filter((e) => isTimeEntryAwaitingLeaderApproval(e)).length;
 
   return (
     <div className="min-h-screen flex flex-col bg-background">

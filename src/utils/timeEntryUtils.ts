@@ -38,7 +38,7 @@ export type ApiTimeEntryRow = {
   }>;
 };
 
-/** Map legacy API fields to prototype UI status (active / completed / approved / rejected). */
+/** Map legacy API fields to prototype UI status (incl. draft for stopped-but-not-submitted rows). */
 export const mapLegacyApiStatusToUi = (
   status: string | undefined,
   endTime?: string | null,
@@ -51,14 +51,43 @@ export const mapLegacyApiStatusToUi = (
   if (approval === 'rejected' || status === 'rejected') return 'rejected';
   if (approval === 'submitted' || status === 'submitted') return 'completed';
   if (approval === 'running' && !hasEnd) return 'active';
-  // Stopped timer: legacy `active` + end time, or approval `draft` — same label as overview ("Afventer godkendelse").
-  if (hasEnd && (approval === 'draft' || approval === 'correction_requested' || status === 'active')) {
-    return 'completed';
+  if (approval === 'draft' || approval === 'correction_requested') {
+    return hasEnd ? 'draft' : 'active';
   }
-  if (status === 'active') return hasEnd ? 'completed' : 'active';
-  if (status === 'draft' || status === 'correction_requested') return hasEnd ? 'completed' : 'active';
+  if (status === 'active') return hasEnd ? 'draft' : 'active';
+  if (status === 'draft' || status === 'correction_requested') return hasEnd ? 'draft' : 'active';
   if (status === 'archived') return 'approved';
-  return 'completed';
+  return 'draft';
+};
+
+export const isTimeEntryAwaitingLeaderApproval = (entry: Pick<TimeEntry, 'status' | 'approvalStatus'>): boolean => {
+  if (entry.approvalStatus) return entry.approvalStatus === 'submitted';
+  return entry.status === 'completed';
+};
+
+export const technicianCanEditTimeEntry = (
+  entry: Pick<TimeEntry, 'userId' | 'status' | 'approvalStatus' | 'archived'>,
+  userId: string
+): boolean => {
+  if (entry.archived) return false;
+  if (entry.userId !== userId) return false;
+  if (entry.approvalStatus) {
+    return ['draft', 'running', 'correction_requested'].includes(entry.approvalStatus);
+  }
+  return entry.status === 'active';
+};
+
+export const canSubmitTimeEntry = (
+  entry: Pick<TimeEntry, 'userId' | 'endTime' | 'duration' | 'approvalStatus'>,
+  userId: string
+): boolean => {
+  if (entry.userId !== userId) return false;
+  if (!entry.endTime) return false;
+  const duration = entry.duration ?? 0;
+  if (duration <= 0) return false;
+  const approval = entry.approvalStatus;
+  if (!approval) return false;
+  return approval === 'draft' || approval === 'correction_requested';
 };
 
 /** Shared Danish status label for API rows and mapped UI entries. */
@@ -98,6 +127,7 @@ export const mapApiTimeEntryToUi = (
     description: row.description || '',
     notes: row.technicianNotes || undefined,
     status: mapLegacyApiStatusToUi(row.status, row.endTime, row.approvalStatus),
+    approvalStatus: row.approvalStatus || undefined,
     equipmentType: (row.equipmentType as EquipmentType) || 'truck',
     partsUsed,
     archived: Boolean(row.archivedAt) || row.status === 'archived',
@@ -153,6 +183,11 @@ export const patchTimeEntryOnApi = (
 
 export const submitTimeEntryOnApi = (id: string) =>
   api<ApiTimeEntryRow>(`/time-entries/${id}/submit`, 'POST', {});
+
+export const adminPatchTimeEntryOnApi = (
+  id: string,
+  body: { reason: string } & Record<string, unknown>
+) => api<ApiTimeEntryRow>(`/time-entries/${id}/admin`, 'PATCH', body);
 
 export const createManualTimeEntryOnApi = (body: Record<string, unknown>) =>
   api<ApiTimeEntryRow>('/time-entries', 'POST', body);
@@ -320,7 +355,7 @@ export const calculateEmployeeStats = (
 
   const totalMinutes = periodEntries.reduce((sum, e) => sum + (e.duration || 0), 0);
   const approvedEntries = periodEntries.filter((e) => e.status === 'approved');
-  const pendingEntries = periodEntries.filter((e) => e.status === 'completed');
+  const pendingEntries = periodEntries.filter((e) => isTimeEntryAwaitingLeaderApproval(e));
   const rejectedEntries = periodEntries.filter((e) => e.status === 'rejected');
 
   const approvedMinutes = approvedEntries.reduce((sum, e) => sum + (e.duration || 0), 0);
@@ -366,6 +401,7 @@ export const calculateEmployeeStats = (
 export const getStatusLabel = (status: TimeEntry['status']): string => {
   switch (status) {
     case 'active': return 'I gang';
+    case 'draft': return 'Kladde';
     case 'completed': return 'Afventer godkendelse';
     case 'approved': return 'Godkendt';
     case 'rejected': return 'Afvist';
@@ -378,6 +414,7 @@ export const getStatusVariant = (
 ): 'default' | 'secondary' | 'destructive' | 'outline' => {
   switch (status) {
     case 'active': return 'secondary';
+    case 'draft': return 'outline';
     case 'completed': return 'outline';
     case 'approved': return 'default';
     case 'rejected': return 'destructive';

@@ -372,6 +372,56 @@ describe("Time entries API (integration)", () => {
     await request(app).post(`/api/v1/time-entries/${id}/submit`).set("Authorization", `Bearer ${techToken}`);
   });
 
+  test("manual entry preserves explicit billableMinutes including partial and zero", async () => {
+    const start = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const end = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+    const partial = await request(app)
+      .post("/api/v1/time-entries")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, startTime: start, endTime: end, billableMinutes: 30 });
+    expect(partial.status).toBe(201);
+    expect(partial.body.data.durationMinutes).toBe(60);
+    expect(partial.body.data.billableMinutes).toBe(30);
+
+    const zeroBillable = await request(app)
+      .post("/api/v1/time-entries")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, startTime: start, endTime: end, billableMinutes: 0 });
+    expect(zeroBillable.status).toBe(201);
+    expect(zeroBillable.body.data.billableMinutes).toBe(0);
+  });
+
+  test("manual entry rejects cross-tenant customerId and offerId", async () => {
+    const otherCompany = await prisma.company.create({
+      data: { name: "Other Co", slug: `other-co-${Date.now()}` },
+    });
+    const otherCustomer = await prisma.customer.create({
+      data: { companyId: otherCompany.id, name: "Other customer" },
+    });
+    const otherOffer = await prisma.offer.create({
+      data: {
+        companyId: otherCompany.id,
+        offerNumber: `OO-${Date.now()}`,
+        customerName: "Other customer",
+      },
+    });
+    const start = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const end = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+    const badCustomer = await request(app)
+      .post("/api/v1/time-entries")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, startTime: start, endTime: end, customerId: otherCustomer.id });
+    expect(badCustomer.status).toBe(404);
+
+    const badOffer = await request(app)
+      .post("/api/v1/time-entries")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, startTime: start, endTime: end, offerId: otherOffer.id });
+    expect(badOffer.status).toBe(404);
+  });
+
   test("Technician can create manual entry, list, submit, batch approve, archive, and delete draft", async () => {
     const startTime = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
     const endTime = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
