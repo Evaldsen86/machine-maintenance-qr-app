@@ -311,7 +311,17 @@ const CustomersWorkOrders = () => {
           <form onSubmit={attachTask} className="grid gap-3 md:grid-cols-3">
             <div>
               <Label>Arbejdsordre</Label>
-              <Select value={taskForm.workOrderId} onValueChange={(value) => setTaskForm({ ...taskForm, workOrderId: value })}>
+              <Select
+                value={taskForm.workOrderId}
+                onValueChange={(value) => {
+                  const order = workOrders.find((row) => row.id === value);
+                  setTaskForm({
+                    ...taskForm,
+                    workOrderId: value,
+                    machineId: order?.machineId || taskForm.machineId,
+                  });
+                }}
+              >
                 <SelectTrigger><SelectValue placeholder="Vælg arbejdsordre" /></SelectTrigger>
                 <SelectContent>{workOrders.map((order) => <SelectItem key={order.id} value={order.id}>{order.number}</SelectItem>)}</SelectContent>
               </Select>

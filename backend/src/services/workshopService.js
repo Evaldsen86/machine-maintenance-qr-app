@@ -42,6 +42,13 @@ const parseDate = (value) => {
   return date;
 };
 
+const numberTaken = async (tx, companyId, scope, number) => {
+  if (scope === "project") {
+    return Boolean(await tx.project.findFirst({ where: { companyId, number }, select: { id: true } }));
+  }
+  return Boolean(await tx.workOrder.findFirst({ where: { companyId, number }, select: { id: true } }));
+};
+
 const nextNumber = async (tx, companyId, scope, prefix) => {
   await tx.$executeRaw`
     INSERT INTO number_sequences (id, company_id, scope, prefix, next_value, padding, created_at, updated_at)
@@ -55,14 +62,21 @@ const nextNumber = async (tx, companyId, scope, prefix) => {
     FOR UPDATE
   `;
   const row = rows[0];
-  const nextValue = Number(row.next_value);
+  let nextValue = Number(row.next_value);
   const padding = Number(row.padding) || 4;
-  const number = `${row.prefix}${String(nextValue).padStart(padding, "0")}`;
-  await tx.numberSequence.update({
-    where: { id: row.id },
-    data: { nextValue: nextValue + 1 },
-  });
-  return number;
+  const sequencePrefix = row.prefix || prefix;
+  for (let attempt = 0; attempt < 10000; attempt += 1) {
+    const number = `${sequencePrefix}${String(nextValue).padStart(padding, "0")}`;
+    nextValue += 1;
+    if (!(await numberTaken(tx, companyId, scope, number))) {
+      await tx.numberSequence.update({
+        where: { id: row.id },
+        data: { nextValue },
+      });
+      return number;
+    }
+  }
+  throw new ApiError(409, "Could not allocate a unique number");
 };
 
 const loadCustomer = (companyId, id, tx = prisma) =>
@@ -144,7 +158,21 @@ const metadataFromTaskBody = (body, existing = {}) => {
     if (body[key] !== undefined) metadata[key] = body[key];
   }
   if (body.assignedToIds !== undefined) metadata.assignedToIds = body.assignedToIds;
+  if (body.assignedToIds !== undefined && body.assignedToIds.length === 0) {
+    metadata.assignedTo = null;
+    metadata.assignedToIds = [];
+  }
+  if (body.assignedTo === null || body.assignedTo === "") {
+    metadata.assignedTo = null;
+    if (body.assignedToIds === undefined) metadata.assignedToIds = [];
+  }
   return metadata;
+};
+
+const assertTaskMatchesWorkOrder = (workOrder, machineId) => {
+  if (workOrder.machineId && machineId !== workOrder.machineId) {
+    throw new ApiError(400, "Task belongs to a different machine");
+  }
 };
 
 const asMeta = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
@@ -560,6 +588,7 @@ const createTask = async (auth, body, req) => {
   if (body.workOrderId) {
     const workOrder = await loadWorkOrder(auth.companyId, body.workOrderId);
     if (!workOrder) throw new ApiError(404, "Work order not found");
+    assertTaskMatchesWorkOrder(workOrder, machine.id);
   }
   const created = await prisma.$transaction(async (tx) => {
     let customer = null;
@@ -622,7 +651,15 @@ const updateTask = async (auth, id, body, req) => {
     const machine = await loadMachine(auth.companyId, body.machineId);
     if (!machine) throw new ApiError(404, "Machine not found");
   }
-  if (body.workOrderId) {
+  const nextMachineId = body.machineId || existing.machineId;
+  const nextWorkOrderId = body.workOrderId !== undefined ? body.workOrderId : existing.workOrderId;
+  const machineChanging = Boolean(body.machineId && body.machineId !== existing.machineId);
+  const workOrderChanging = body.workOrderId !== undefined && body.workOrderId !== existing.workOrderId;
+  if ((machineChanging || workOrderChanging) && nextWorkOrderId) {
+    const workOrder = await loadWorkOrder(auth.companyId, nextWorkOrderId);
+    if (!workOrder) throw new ApiError(404, "Work order not found");
+    assertTaskMatchesWorkOrder(workOrder, nextMachineId);
+  } else if (body.workOrderId) {
     const workOrder = await loadWorkOrder(auth.companyId, body.workOrderId);
     if (!workOrder) throw new ApiError(404, "Work order not found");
   }
@@ -659,11 +696,18 @@ const updateTask = async (auth, id, body, req) => {
       if (!["completed", "approved", "invoiced"].includes(status)) data.completedAt = null;
     }
     await tx.task.update({ where: { id }, data });
-    if (body.assignedToIds || (body.assignedTo !== undefined && UUID.test(body.assignedTo))) {
+    const clearingAssignees = body.assignedToIds !== undefined
+      ? body.assignedToIds.length === 0
+      : body.assignedTo === null || body.assignedTo === "";
+    const assigningUuid = body.assignedTo !== undefined && UUID.test(body.assignedTo || "");
+    if (body.assignedToIds !== undefined || clearingAssignees || assigningUuid) {
+      const assignedToIds = body.assignedToIds !== undefined
+        ? body.assignedToIds
+        : (assigningUuid ? [body.assignedTo] : []);
       await replaceAssignees(tx, {
         companyId: auth.companyId,
         taskId: id,
-        assignedToIds: body.assignedToIds || (body.assignedTo ? [body.assignedTo] : []),
+        assignedToIds,
         actorUserId: auth.userId,
       });
     }

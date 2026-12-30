@@ -216,6 +216,122 @@ describeDb("Customers, work orders and tasks API (integration)", () => {
     expect((await prisma.customer.findUnique({ where: { id: customer.body.data.id } })).name).toBe("Company B customer");
   });
 
+  test("clearing task assignees survives a reload", async () => {
+    const created = await api("post", "/tasks", A.leader.jwt).send({
+      machineId: A.machine.id,
+      title: "Tildel og ryd",
+      assignedTo: A.tech.id,
+      assignedToIds: [A.tech.id],
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.assignedTo).toBe(A.tech.id);
+
+    const cleared = await api("patch", `/tasks/${created.body.data.id}`, A.leader.jwt).send({
+      assignedTo: null,
+      assignedToIds: [],
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data.assignedTo).toBeUndefined();
+    expect(cleared.body.data.assignedToIds || []).toEqual([]);
+
+    const reloaded = await api("get", `/tasks/${created.body.data.id}`, A.admin.jwt);
+    expect(reloaded.status).toBe(200);
+    expect(reloaded.body.data.assignedTo).toBeUndefined();
+    expect(reloaded.body.data.assignedToIds || []).toEqual([]);
+    expect(await prisma.taskAssignee.count({ where: { taskId: created.body.data.id } })).toBe(0);
+  });
+
+  test("task work order link rejects a different machine", async () => {
+    const otherMachine = await prisma.machine.create({
+      data: {
+        companyId: A.company.id,
+        name: "Machine A2",
+        model: "M",
+        serialNumber: `SN-${crypto.randomUUID()}`,
+      },
+    });
+    const customer = await api("post", "/customers", A.leader.jwt).send({ name: "Fiktiv Maskinkunde" });
+    const workOrder = await api("post", "/work-orders", A.leader.jwt).send({
+      title: "Ordre paa maskine A",
+      customerId: customer.body.data.id,
+      machineId: A.machine.id,
+      billingMode: "time_and_material",
+    });
+    expect(workOrder.status).toBe(201);
+
+    const mismatchedCreate = await api("post", "/tasks", A.tech.jwt).send({
+      machineId: otherMachine.id,
+      workOrderId: workOrder.body.data.id,
+      title: "Forkert maskine",
+    });
+    expect(mismatchedCreate.status).toBe(400);
+
+    const task = await api("post", "/tasks", A.tech.jwt).send({
+      machineId: otherMachine.id,
+      title: "Opgave paa maskine A2",
+    });
+    expect(task.status).toBe(201);
+
+    const mismatchedLink = await api("patch", `/tasks/${task.body.data.id}`, A.tech.jwt).send({
+      workOrderId: workOrder.body.data.id,
+    });
+    expect(mismatchedLink.status).toBe(400);
+
+    const linked = await api("post", "/tasks", A.tech.jwt).send({
+      machineId: A.machine.id,
+      workOrderId: workOrder.body.data.id,
+      title: "Opgave paa maskine A",
+    });
+    expect(linked.status).toBe(201);
+
+    const mismatchedMachine = await api("patch", `/tasks/${linked.body.data.id}`, A.tech.jwt).send({
+      machineId: otherMachine.id,
+    });
+    expect(mismatchedMachine.status).toBe(400);
+
+    const reloaded = await api("get", `/tasks/${linked.body.data.id}`, A.leader.jwt);
+    expect(reloaded.body.data.machineId).toBe(A.machine.id);
+    expect(reloaded.body.data.workOrderId).toBe(workOrder.body.data.id);
+  });
+
+  test("automatic numbers skip manual project and work order numbers", async () => {
+    const C = await tenant("C");
+    const customer = await api("post", "/customers", C.leader.jwt).send({ name: "Fiktiv Nummerkunde" });
+    const manualProject = await api("post", "/projects", C.leader.jwt).send({
+      name: "Manuelt projektnummer",
+      customerId: customer.body.data.id,
+      number: "P-0001",
+    });
+    expect(manualProject.status).toBe(201);
+    expect(manualProject.body.data.number).toBe("P-0001");
+
+    const autoProject = await api("post", "/projects", C.leader.jwt).send({
+      name: "Automatisk projektnummer",
+      customerId: customer.body.data.id,
+    });
+    expect(autoProject.status).toBe(201);
+    expect(autoProject.body.data.number).toMatch(/^P-/);
+    expect(autoProject.body.data.number).not.toBe("P-0001");
+
+    const manualOrder = await api("post", "/work-orders", C.leader.jwt).send({
+      title: "Manuel arbejdsordre",
+      customerId: customer.body.data.id,
+      number: "WO-0001",
+      billingMode: "time_and_material",
+    });
+    expect(manualOrder.status).toBe(201);
+    expect(manualOrder.body.data.number).toBe("WO-0001");
+
+    const autoOrder = await api("post", "/work-orders", C.leader.jwt).send({
+      title: "Automatisk arbejdsordre",
+      customerId: customer.body.data.id,
+      billingMode: "time_and_material",
+    });
+    expect(autoOrder.status).toBe(201);
+    expect(autoOrder.body.data.number).toMatch(/^WO-/);
+    expect(autoOrder.body.data.number).not.toBe("WO-0001");
+  });
+
   test("non-billable work order may omit a customer", async () => {
     const created = await api("post", "/work-orders", A.leader.jwt).send({
       title: "Intern ordre",
