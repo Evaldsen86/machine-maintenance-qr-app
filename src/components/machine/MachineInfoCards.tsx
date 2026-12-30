@@ -37,6 +37,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import MachineQRSection from './MachineQRSection';
+import { isApiConfigured } from '@/lib/apiClient';
+import { parsePublicQrToken } from '@/lib/publicQr';
 
 interface MachineInfoCardsProps {
   machine: Machine;
@@ -236,11 +238,16 @@ const MachineInfoCards: React.FC<MachineInfoCardsProps> = ({ machine }) => {
           <DialogHeader>
             <DialogTitle>QR-kode for {machine.name}</DialogTitle>
             <DialogDescription>
-              Demo-QR-kode. Den virker kun for indloggede brugere i demoen. Offentlige QR-koder kræver forbindelse til serveren.
+              {isApiConfigured()
+                ? 'QR-koden åbner den offentlige maskinside uden login.'
+                : 'Demo-QR-kode. Den virker kun for indloggede brugere i demoen. Offentlige QR-koder kræver forbindelse til serveren.'}
             </DialogDescription>
           </DialogHeader>
           <div className="p-2">
-            <MachineQRSection machine={machine as import('@/types').Machine} />
+            <MachineQRSection
+              machine={machine as import('@/types').Machine}
+              qrValue={isApiConfigured() ? (parsePublicQrToken(machine.qrCode || '') ? machine.qrCode : undefined) : undefined}
+            />
           </div>
         </DialogContent>
       </Dialog>

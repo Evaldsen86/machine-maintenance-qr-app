@@ -2,21 +2,31 @@ import { useState, useEffect, useCallback } from 'react';
 import { Machine, Task } from '@/types';
 import { mockMachines } from '@/data/mockData';
 import { toast } from "@/components/ui/use-toast";
+import { isApiConfigured } from '@/lib/apiClient';
+import { api } from '@/lib/publicQr';
+import { ApiMachine, mapApiMachine, persistableMachinePatch, toApiMachineBody } from '@/lib/mapApiMachine';
+import { useAuth } from '@/hooks/useAuth';
 
 const LOCAL_STORAGE_KEY = 'dashboard_machines';
 
+const readLocalMachines = (): Machine[] => {
+  try {
+    const storedMachines = localStorage.getItem(LOCAL_STORAGE_KEY);
+    return storedMachines ? JSON.parse(storedMachines) : mockMachines;
+  } catch (error) {
+    console.error("Error loading machines from localStorage:", error);
+    return mockMachines;
+  }
+};
+
 export const useMachines = () => {
-  const [machines, setMachines] = useState<Machine[]>(() => {
-    try {
-      const storedMachines = localStorage.getItem(LOCAL_STORAGE_KEY);
-      return storedMachines ? JSON.parse(storedMachines) : mockMachines;
-    } catch (error) {
-      console.error("Error loading machines from localStorage:", error);
-      return mockMachines;
-    }
-  });
+  const apiMode = isApiConfigured();
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const [machines, setMachines] = useState<Machine[]>(() => (apiMode ? [] : readLocalMachines()));
+  const [ready, setReady] = useState(!apiMode);
 
   const saveMachines = useCallback((updatedMachines: Machine[]) => {
+    if (apiMode) return;
     try {
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updatedMachines));
       console.log("Saved machines to localStorage successfully");
@@ -28,7 +38,44 @@ export const useMachines = () => {
         description: "Kunne ikke gemme data. Kontroller din browser's indstillinger for lokal lagring.",
       });
     }
+  }, [apiMode]);
+
+  const reloadFromApi = useCallback(async () => {
+    const rows = await api<ApiMachine[]>('/machines');
+    setMachines(rows.map(mapApiMachine));
+    setReady(true);
   }, []);
+
+  useEffect(() => {
+    if (!apiMode) return;
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      setMachines([]);
+      setReady(true);
+      return;
+    }
+    let cancelled = false;
+    setReady(false);
+    api<ApiMachine[]>('/machines')
+      .then((rows) => {
+        if (!cancelled) setMachines(rows.map(mapApiMachine));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          toast({
+            variant: "destructive",
+            title: "Maskinerne kunne ikke hentes",
+            description: "Prøv igen om et øjeblik.",
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode, authLoading, isAuthenticated]);
 
   const updateMachine = useCallback((machineId: string, updates: Partial<Machine>) => {
     setMachines(prevMachines => {
@@ -38,7 +85,24 @@ export const useMachines = () => {
       saveMachines(updatedMachines);
       return updatedMachines;
     });
-  }, [saveMachines]);
+    if (apiMode && persistableMachinePatch(updates)) {
+      const current = machines.find((machine) => machine.id === machineId);
+      const body = toApiMachineBody({ ...current, ...updates, id: machineId });
+      api<ApiMachine>(`/machines/${machineId}`, 'PATCH', body)
+        .then((row) => {
+          const mapped = mapApiMachine(row);
+          setMachines((prev) => prev.map((machine) => (
+            machine.id === machineId
+              ? { ...machine, ...mapped, tasks: machine.tasks, serviceHistory: machine.serviceHistory, lubricationHistory: machine.lubricationHistory, documents: machine.documents, oils: machine.oils, maintenanceSchedules: machine.maintenanceSchedules }
+              : machine
+          )));
+        })
+        .catch(() => {
+          toast({ variant: "destructive", title: "Kunne ikke gemme maskinen" });
+          reloadFromApi().catch(() => undefined);
+        });
+    }
+  }, [apiMode, machines, reloadFromApi, saveMachines]);
 
   const updateTask = useCallback((machineId: string, taskId: string, taskUpdates: any) => {
     setMachines(prevMachines => {
@@ -74,13 +138,19 @@ export const useMachines = () => {
     });
   }, [saveMachines]);
 
-  const addMachine = useCallback((newMachine: Machine) => {
-    setMachines(prevMachines => {
-      const updatedMachines = [newMachine, ...prevMachines];
-      saveMachines(updatedMachines);
-      return updatedMachines;
-    });
-  }, [saveMachines]);
+  const addMachine = useCallback(async (newMachine: Machine) => {
+    if (!apiMode) {
+      setMachines(prevMachines => {
+        const updatedMachines = [newMachine, ...prevMachines];
+        saveMachines(updatedMachines);
+        return updatedMachines;
+      });
+      return newMachine;
+    }
+    const created = mapApiMachine(await api<ApiMachine>('/machines', 'POST', toApiMachineBody(newMachine)));
+    setMachines((prev) => [created, ...prev.filter((machine) => machine.id !== created.id)]);
+    return created;
+  }, [apiMode, saveMachines]);
 
   const deleteMachine = useCallback((machineId: string) => {
     setMachines(prevMachines => {
@@ -88,7 +158,13 @@ export const useMachines = () => {
       saveMachines(updatedMachines);
       return updatedMachines;
     });
-  }, [saveMachines]);
+    if (apiMode) {
+      api(`/machines/${machineId}`, 'DELETE').catch(() => {
+        toast({ variant: "destructive", title: "Kunne ikke slette maskinen" });
+        reloadFromApi().catch(() => undefined);
+      });
+    }
+  }, [apiMode, reloadFromApi, saveMachines]);
 
   const getMachine = useCallback((machineId: string) => {
     if (!machineId) return undefined;
@@ -111,6 +187,7 @@ export const useMachines = () => {
     addMachine,
     deleteMachine,
     getMachine,
-    saveMachines
+    saveMachines,
+    ready,
   };
-}; 
+};

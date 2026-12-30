@@ -36,6 +36,11 @@ import TimeTracking from '@/components/machine/TimeTracking';
 import { mockMachines } from '@/data/mockData';
 import { useAuth } from '@/hooks/useAuth';
 import { useMachines } from '@/hooks/useMachines';
+import { isApiConfigured } from '@/lib/apiClient';
+import { api } from '@/lib/publicQr';
+import { ApiMachine, mapApiMachine } from '@/lib/mapApiMachine';
+import PublicProfileEditor from '@/components/public-qr/PublicProfileEditor';
+import QrCodeManagerCard from '@/components/public-qr/QrCodeManagerCard';
 import { Document, Machine, OilType, ServiceRecord, Task, LubricationRecord, EquipmentType, MaintenanceSchedule, TimeEntry, PayrollEntry } from '@/types';
 import { addDays, format } from 'date-fns';
 
@@ -44,7 +49,7 @@ const MachineDetail = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { isAuthenticated, user, hasPermission } = useAuth();
-  const { getMachine, updateTask, updateMachine, deleteMachine } = useMachines();
+  const { getMachine, updateTask, updateMachine, deleteMachine, ready } = useMachines();
   const [selectedEquipmentType, setSelectedEquipmentType] = useState<string>('truck');
   const [machineDocuments, setMachineDocuments] = useState<Document[]>([]);
   const [machineOils, setMachineOils] = useState<OilType[]>([]);
@@ -65,6 +70,10 @@ const MachineDetail = () => {
 
   useEffect(() => {
     const loadMachine = async () => {
+      if (!ready) {
+        setLoading(true);
+        return;
+      }
       setLoading(true);
       setNotFound(false);
       
@@ -75,6 +84,14 @@ const MachineDetail = () => {
         
         // Try to find the machine with the exact ID first
         let foundMachine = getMachine(id || '');
+
+        if (isApiConfigured() && id) {
+          try {
+            foundMachine = mapApiMachine(await api<ApiMachine>(`/machines/${encodeURIComponent(id)}`));
+          } catch {
+            foundMachine = undefined;
+          }
+        }
         
         // If not found and we have a timestamp, try without it
         if (!foundMachine && timestamp) {
@@ -117,7 +134,7 @@ const MachineDetail = () => {
     };
     
     loadMachine();
-  }, [id, isAuthenticated]);
+  }, [id, isAuthenticated, ready, getMachine]);
 
   useEffect(() => {
     if (machineState) {
@@ -727,6 +744,12 @@ const MachineDetail = () => {
           </div>
         )}
         <MachineInfoCards machine={machineState} />
+        {isApiConfigured() && user?.capabilities?.managePublicQr && machineState && (
+          <div className="mt-6 space-y-6">
+            <QrCodeManagerCard machine={machineState} />
+            <PublicProfileEditor machineId={machineState.id} />
+          </div>
+        )}
       </main>
       
       <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>

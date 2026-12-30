@@ -182,6 +182,7 @@ model Company {
   publicQrSetting   CompanyPublicQrSetting?
   machinePublicProfiles MachinePublicProfile[]
   machinePublicImages   MachinePublicImage[]
+  machineEquipment      MachineEquipment[]
   jobs                  Job[]
   jobSchedules          JobSchedule[]
   jobAttempts           JobAttempt[]
@@ -327,12 +328,43 @@ model Machine {
   timeEntries        TimeEntry[]
   publicProfile      MachinePublicProfile?
   publicImages       MachinePublicImage[]
+  equipment          MachineEquipment[]
 
   @@unique([companyId, serialNumber])
   @@index([companyId, status])
   @@index([companyId, deletedAt])
   @@index([companyId, name])
   @@map("machines")
+}
+
+model MachineEquipment {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId       String    @map("company_id") @db.Uuid
+  machineId       String    @map("machine_id") @db.Uuid
+  type            String
+  brand           String?
+  model           String
+  serialNumber    String?   @map("serial_number")
+  year            String?
+  nextServiceDate String?   @map("next_service_date")
+  lastServiceDate String?   @map("last_service_date")
+  specifications  Json?
+  images          Json?
+  models3D        Json?     @map("models_3d")
+  manuals         Json?
+  sortOrder       Int       @default(0) @map("sort_order")
+  installedOn     DateTime? @map("installed_on")
+  removedOn       DateTime? @map("removed_on")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, machineId])
+  @@index([companyId, deletedAt])
+  @@map("machine_equipment")
 }
 
 model MachineDocument {

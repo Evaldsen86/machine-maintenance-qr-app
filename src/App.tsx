@@ -17,8 +17,6 @@ import Inventory from "./pages/Inventory";
 import Invoices from "./pages/Invoices";
 import Archive from "./pages/Archive";
 import TimeRegistration from "./pages/TimeRegistration";
-import ServerMachines from "./pages/ServerMachines";
-import ServerMachineDetail from "./pages/ServerMachineDetail";
 import ServerSettings from "./pages/ServerSettings";
 import Automation from "./pages/Automation";
 import PublicQr from "./pages/PublicQr";
@@ -84,8 +82,13 @@ const ServerRoutes = () => {
   return (
     <Routes>
       <Route path="/" element={<Index />} />
-      <Route path="/dashboard" element={<ProtectedRoute><ServerMachines /></ProtectedRoute>} />
-      <Route path="/machine/:id" element={<ProtectedRoute><ServerMachineDetail /></ProtectedRoute>} />
+      <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+      <Route path="/machine/:id" element={<ProtectedRoute><MachineDetail /></ProtectedRoute>} />
+      <Route path="/add-machine" element={
+        <RoleRoute allowed={hasPermission('admin') || Boolean(user?.capabilities?.manageMachines)}>
+          <AddMachine />
+        </RoleRoute>
+      } />
       <Route path="/settings" element={
         <RoleRoute allowed={hasPermission('admin') || Boolean(user?.capabilities?.managePublicQr)}>
           <ServerSettings />
