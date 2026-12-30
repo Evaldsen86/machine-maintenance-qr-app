@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
 import './index.css'
 import { BrowserRouter } from 'react-router-dom'
-import { toast } from '@/hooks/use-toast';
 
 // Register a service worker to cache blob URLs if browser supports it
 const isPublicQrVisit = window.location.pathname.startsWith('/q/');
@@ -44,7 +43,7 @@ const initIndexedDB = () => {
   try {
     const request = window.indexedDB.open('modelStorage', 1);
     
-    request.onupgradeneeded = (event) => {
+    request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains('models')) {
         const store = db.createObjectStore('models', { keyPath: 'id' });
@@ -56,8 +55,8 @@ const initIndexedDB = () => {
       console.log('IndexedDB initialized for 3D model storage');
     };
     
-    request.onerror = (event) => {
-      console.error('IndexedDB initialization failed:', event);
+    request.onerror = () => {
+      console.error('IndexedDB initialization failed:', request.error);
     };
   } catch (err) {
     console.error('Error initializing IndexedDB:', err);

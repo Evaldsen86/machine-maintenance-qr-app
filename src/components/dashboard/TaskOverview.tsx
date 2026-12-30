@@ -27,7 +27,6 @@ import { formatCurrency } from '@/utils/currencyUtils';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { formatTaskAssignees } from '@/utils/taskAssignees';
 import { useAssigneeName } from '@/hooks/useAssigneeName';
-import TaskWorkflow from './TaskWorkflow';
 import TaskDialog from './TaskDialog';
 
 interface TaskOverviewProps {

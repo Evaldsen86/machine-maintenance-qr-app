@@ -10,8 +10,8 @@ import {
 } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Machine, Video, MachineChecklist } from '@/types';
-import { Copy, CheckCircle } from 'lucide-react';
+import { Machine } from '@/types';
+import { Copy } from 'lucide-react';
 import { Badge } from "@/components/ui/badge";
 
 interface CopyToMachinesDialogProps {

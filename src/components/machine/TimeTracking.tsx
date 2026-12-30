@@ -31,7 +31,6 @@ import {
 } from '@/utils/timeEntryUtils';
 import { Play, Square, Edit, Trash2, Check, X, CheckCircle, XCircle, Send } from 'lucide-react';
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import PartsManager from './PartsManager';
 import { useInventory } from '@/hooks/useInventory';

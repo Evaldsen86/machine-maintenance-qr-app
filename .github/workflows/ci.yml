@@ -16,6 +16,8 @@ jobs:
           cache: npm
       - name: Install frontend
         run: npm ci
+      - name: Typecheck frontend
+        run: npx tsc -p tsconfig.app.json --noEmit
       - name: Build frontend
         run: npm run build
 
@@ -68,3 +70,72 @@ jobs:
       - name: Fail if database tests were skipped
         working-directory: backend
         run: node scripts/assertNoSkippedTests.js ../.ci-db-tests.json
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: maskiina
+          POSTGRES_PASSWORD: ci-postgres-password
+          POSTGRES_DB: maskiina_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U maskiina -d maskiina_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://maskiina:ci-postgres-password@localhost:5432/maskiina_e2e
+      CORS_ORIGIN: http://localhost:8081
+      APP_PUBLIC_URL: http://localhost:8081
+      VITE_API_URL: http://localhost:3000/api/v1
+      E2E_APP_URL: http://localhost:8081
+      E2E_API_URL: http://localhost:3000/api/v1
+      SEED_COMPANY_SLUG: default-company
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - name: Install frontend
+        run: npm ci
+      - name: Install backend
+        working-directory: backend
+        run: npm ci
+      - name: Generate Prisma client
+        working-directory: backend
+        run: npm run prisma:generate
+      - name: Create secrets
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          PILOT_PASSWORD="Pilot-E2E-$(openssl rand -hex 8)"
+          echo "SEED_PASSWORD=$PILOT_PASSWORD" >> "$GITHUB_ENV"
+          echo "E2E_PASSWORD=$PILOT_PASSWORD" >> "$GITHUB_ENV"
+      - name: Apply migrations
+        working-directory: backend
+        run: npm run prisma:migrate:local
+      - name: Seed fictional pilot users
+        working-directory: backend
+        run: npm run seed:v1
+      - name: Start API and app
+        run: |
+          npm --prefix backend start &
+          npm run dev -- --host localhost --port 8081 &
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:3000/api/v1/health >/dev/null && curl -fsS http://localhost:8081/ >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "API or app did not become ready"
+          exit 1
+      - name: Pilot end-to-end tests
+        run: |
+          export CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium-browser || command -v chromium)"
+          test -n "$CHROME_PATH"
+          npm run test:e2e:pilot

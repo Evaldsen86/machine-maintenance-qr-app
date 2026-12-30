@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useState, useEffect, useCallback } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import { toast } from "@/components/ui/use-toast";
 import { 
   Dialog, 
@@ -34,7 +34,6 @@ import TimeTracking from '@/components/machine/TimeTracking';
 import MachineTimeEntryHistory from '@/components/machine/MachineTimeEntryHistory';
 
 // Data & Hooks
-import { mockMachines } from '@/data/mockData';
 import { useAuth } from '@/hooks/useAuth';
 import { useMachines } from '@/hooks/useMachines';
 import { isApiConfigured } from '@/lib/apiClient';
@@ -42,13 +41,12 @@ import { api } from '@/lib/publicQr';
 import { ApiMachine, mapApiMachine, persistableMachinePatch } from '@/lib/mapApiMachine';
 import PublicProfileEditor from '@/components/public-qr/PublicProfileEditor';
 import QrCodeManagerCard from '@/components/public-qr/QrCodeManagerCard';
-import { Document, Machine, OilType, ServiceRecord, Task, LubricationRecord, EquipmentType, MaintenanceSchedule, TimeEntry, PayrollEntry } from '@/types';
+import { Document, Machine, OilType, ServiceRecord, Task, LubricationRecord, EquipmentType, MaintenanceSchedule, TimeEntry } from '@/types';
 import { addDays, format } from 'date-fns';
 
 const MachineDetail = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const location = useLocation();
   const { isAuthenticated, user, hasPermission } = useAuth();
   const { getMachine, updateTask, addTask, updateMachine, deleteMachine, ready } = useMachines();
   const [selectedEquipmentType, setSelectedEquipmentType] = useState<string>('truck');
@@ -65,7 +63,7 @@ const MachineDetail = () => {
   const [notFound, setNotFound] = useState(false);
   const [show3DDialog, setShow3DDialog] = useState(false);
   const [processingAction, setProcessingAction] = useState(false);
-  const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
+  const [, setTimeEntries] = useState<TimeEntry[]>([]);
   const [timeHistoryKey, setTimeHistoryKey] = useState(0);
   const apiRecordsUnavailable = isApiConfigured();
   

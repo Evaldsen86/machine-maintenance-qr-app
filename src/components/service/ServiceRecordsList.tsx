@@ -1,6 +1,6 @@
 
 import React from 'react';
-import { ServiceRecord, EquipmentType } from '@/types';
+import { ServiceRecord } from '@/types';
 import { Badge } from '@/components/ui/badge';
 import { AlertCircle, Calendar, User } from 'lucide-react';
 import { translateType } from '@/utils/equipmentTranslations';

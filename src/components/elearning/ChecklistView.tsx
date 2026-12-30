@@ -5,7 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Calendar, CheckCircle, Circle, Edit, Trash2, Copy } from 'lucide-react';
+import { Calendar, CheckCircle, Edit, Trash2, Copy } from 'lucide-react';
 import { format } from 'date-fns';
 import { da } from 'date-fns/locale';
 

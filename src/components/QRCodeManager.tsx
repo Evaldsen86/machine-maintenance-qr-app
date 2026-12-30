@@ -21,7 +21,7 @@ export const QRCodeManager: React.FC<QRCodeManagerProps> = ({ machineId, onScan 
 
   const generateQRCode = async () => {
     try {
-      const qrData = await machineService.generateQRCode(machineId);
+      const qrData = await machineService.generateQRCode(Number(machineId));
       // Convert the QR data to a string
       const qrString = JSON.stringify(qrData);
       setQrCode(qrString);

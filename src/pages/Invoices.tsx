@@ -270,7 +270,7 @@ const Invoices: React.FC = () => {
               Oversigt over alle fakturaer. Download PDF eller se detaljer.
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => navigate('/arkiv')}>
               <Archive className="h-4 w-4 mr-2" />
               Arkiv
@@ -304,10 +304,11 @@ const Invoices: React.FC = () => {
                   const extra = overview?.items.find((item) => item.id === row.id);
                   return (
                     <div key={row.id} className="rounded-lg border p-3 space-y-3" data-testid={`uninvoiced-source-${row.id}`}>
-                      <label className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3">
+                      <label className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex items-start gap-3 min-w-0">
                           <input
                             type="checkbox"
+                            className="mt-1"
                             checked={selectedSources.includes(row.id)}
                             onChange={(e) => {
                               setSelectedSources((prev) =>
@@ -315,9 +316,9 @@ const Invoices: React.FC = () => {
                               );
                             }}
                           />
-                          <div>
-                            <div className="font-medium">{row.description}</div>
-                            <div className="text-sm text-muted-foreground">
+                          <div className="min-w-0">
+                            <div className="font-medium break-words">{row.description}</div>
+                            <div className="text-sm text-muted-foreground break-words">
                               {row.customerName || 'Kunde'} · {row.source?.sourceType === 'time' ? 'Tidsregistrering' : 'Materiale'}
                               {row.source?.sourceId ? ` · ${row.source.sourceId}` : ''}
                               {extra?.ageDays != null ? ` · ${extra.ageDays} dage` : ''}
@@ -418,7 +419,7 @@ const Invoices: React.FC = () => {
                 Fakturaarkiv
               </CardTitle>
               <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
-                <div className="relative max-w-sm">
+                <div className="relative w-full max-w-sm">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
                     placeholder="Søg kunde, fakturanr eller dato..."

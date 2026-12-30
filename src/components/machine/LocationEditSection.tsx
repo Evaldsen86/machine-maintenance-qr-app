@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Button } from "@/components/ui/button";
-import { FormLabel } from "@/components/ui/form";
-import { MapPin, Globe, Building2, Mail } from 'lucide-react';
+import { MapPin } from 'lucide-react';
 import { Machine, type Location as MachineLocation } from '@/types';
 import {
   Select,

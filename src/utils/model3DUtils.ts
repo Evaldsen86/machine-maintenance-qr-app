@@ -155,7 +155,7 @@ export const createModel3DFromFile = (
   }
   
   // Store the blob data in IndexedDB for persistence
-  storeModelInIndexedDB(modelId, file, fileUrl);
+  storeModelInIndexedDB(modelId, file);
   
   return {
     id: modelId,
@@ -169,7 +169,7 @@ export const createModel3DFromFile = (
 /**
  * Store model blob data in IndexedDB for persistence
  */
-const storeModelInIndexedDB = (modelId: string, file: File, fileUrl: string) => {
+const storeModelInIndexedDB = (modelId: string, file: File) => {
   try {
     const request = window.indexedDB.open('modelStorage', 1);
     

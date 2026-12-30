@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/use-toast";
-import { Image, Upload, Trash2, Box, File, Info, View, Boxes } from 'lucide-react';
+import { Upload, Trash2, Info, Boxes } from 'lucide-react';
 import { Model3D, createModel3DFromFile } from '@/types';
 import { 
   Tooltip,
@@ -9,13 +9,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { 
-  isGLBSupported, 
-  isUSDZSupported, 
-  get3DSupportMessage, 
-  isValid3DFile,
-  hasValidImageSource,
-} from '@/utils/model3DUtils';
+import { hasValidImageSource } from '@/utils/model3DUtils';
 
 interface ImageUploadBoxProps {
   onUpload: (imageUrl: string) => void;
@@ -33,7 +27,7 @@ const ImageUploadBox: React.FC<ImageUploadBoxProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [model3DFile, setModel3DFile] = useState<File | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [, setIsLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const model3DInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
@@ -232,9 +226,6 @@ const ImageUploadBox: React.FC<ImageUploadBoxProps> = ({
     }
   };
 
-  // Check if we have a valid image source (either preview or existing images)
-  const hasImage = hasValidImageSource(previewUrl, existingImages);
-  
   return (
     <div className="w-full space-y-2">
       <input

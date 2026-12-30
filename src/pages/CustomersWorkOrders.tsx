@@ -159,7 +159,7 @@ const CustomersWorkOrders = () => {
   return (
     <div className="page-container py-8 space-y-6">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">Kunder og arbejdsordrer</h1>
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Kunder og arbejdsordrer</h1>
         <p className="text-muted-foreground">Opret kunder, projekter og arbejdsordrer med nummer.</p>
       </div>
 
@@ -181,13 +181,13 @@ const CustomersWorkOrders = () => {
           )}
           <div className="space-y-2">
             {customers.map((customer) => (
-              <div key={customer.id} className="flex items-center justify-between rounded-md border p-3">
-                <div>
-                  <div className="font-medium">{customer.name}</div>
-                  <div className="text-sm text-muted-foreground">{customer.city || customer.email || 'Ingen adresse'}</div>
+              <div key={customer.id} className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="font-medium break-words">{customer.name}</div>
+                  <div className="text-sm text-muted-foreground break-words">{customer.city || customer.email || 'Ingen adresse'}</div>
                 </div>
                 {canManage && (
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Button type="button" variant="outline" size="sm" onClick={() => {
                       setEditingCustomerId(customer.id);
                       setCustomerForm({
@@ -279,10 +279,10 @@ const CustomersWorkOrders = () => {
           )}
           {workOrders.map((order) => (
             <div key={order.id} className="rounded-md border p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="font-medium">{order.number} · {order.title}</div>
-                  <div className="text-sm text-muted-foreground">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="font-medium break-words">{order.number} · {order.title}</div>
+                  <div className="text-sm text-muted-foreground break-words">
                     {order.customerName || customers.find((row) => row.id === order.customerId)?.name || 'Ingen kunde'} · {order.billingMode} · {order.status}
                     {order.completedAt ? ` · fuldført ${new Date(order.completedAt).toLocaleString('da-DK')}` : ''}
                   </div>

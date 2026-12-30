@@ -17,7 +17,7 @@ import {
   Edit
 } from 'lucide-react';
 import ImageGallery from '../components/ImageGallery';
-import { formatDate, parseDanishDateString, getFormattedDate, parseISODateString } from '@/utils/dateUtils';
+import { formatDate, parseISODateString } from '@/utils/dateUtils';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
@@ -466,7 +466,9 @@ const MachineOverview: React.FC<MachineOverviewProps> = ({ machine, onUpdateMach
                               variant="ghost" 
                               className="h-6 w-6 p-0 ml-2"
                               onClick={() => {
-                                const date = parseISODateString(serviceInfo.lastServiceDate);
+                                const date = serviceInfo.lastServiceDate
+                                  ? parseISODateString(serviceInfo.lastServiceDate)
+                                  : null;
                                 if (date) {
                                   setLastServiceDate(date);
                                 } else {
@@ -524,7 +526,9 @@ const MachineOverview: React.FC<MachineOverviewProps> = ({ machine, onUpdateMach
                               variant="ghost" 
                               className="h-6 w-6 p-0 ml-2"
                               onClick={() => {
-                                const date = parseISODateString(serviceInfo.nextServiceDate);
+                                const date = serviceInfo.nextServiceDate
+                                  ? parseISODateString(serviceInfo.nextServiceDate)
+                                  : null;
                                 if (date) {
                                   setNextServiceDate(date);
                                 } else {
@@ -622,7 +626,7 @@ const MachineOverview: React.FC<MachineOverviewProps> = ({ machine, onUpdateMach
                  equipment.type} - {equipment.model}
               </h3>
               <div className="space-y-2">
-                {Object.entries(equipment.specifications).map(([key, value]) => (
+                {Object.entries(equipment.specifications || {}).map(([key, value]) => (
                   <div key={key} className="flex justify-between border-b py-2">
                     <span className="text-muted-foreground">{key}</span>
                     <span className="font-medium">{value}</span>

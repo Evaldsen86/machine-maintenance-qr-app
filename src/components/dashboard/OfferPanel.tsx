@@ -869,7 +869,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
                   <Button variant="outline" onClick={() => { setShowCreateProjectDialog(false); setOfferToConvert(null); }}>
                     Annuller
                   </Button>
-                  <Button onClick={() => createProjectFromOffer(null, offerToConvert.machineId)}>
+                  <Button onClick={() => offerToConvert.machineId && createProjectFromOffer(null, offerToConvert.machineId)} disabled={!offerToConvert.machineId}>
                     Opret projekt
                   </Button>
                 </DialogFooter>

@@ -1,11 +1,8 @@
 import React from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
-import { Input } from '@/components/ui/input';
-import { UserRole, User } from '@/types';
+import { UserRole } from '@/types';
 import { mockUsers } from '@/data/mockData';
-import { Badge } from '@/components/ui/badge';
 import Select from 'react-select';
 
 interface DocumentPermissionsDialogProps {

@@ -53,7 +53,6 @@ interface TaskFormProps {
 }
 
 const TaskForm: React.FC<TaskFormProps> = ({
-  machineId,
   onSubmit,
 }) => {
   const { user } = useAuth();
@@ -297,7 +296,7 @@ const TaskForm: React.FC<TaskFormProps> = ({
           <FormField
             control={form.control}
             name="assignedTo"
-            render={({ field }) => (
+            render={() => (
               <FormItem>
                 <FormLabel>Tildel til (valgfrit)</FormLabel>
                 <FormControl>

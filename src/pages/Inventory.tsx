@@ -412,10 +412,10 @@ const Inventory: React.FC = () => {
                   placeholder="Søg navn, nr., placering..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="max-w-xs"
+                  className="w-full sm:max-w-xs"
                   title="Søg på navn, artikelnummer, placering eller kategori"
                 />
-                <Button onClick={openAddDialog}>
+                <Button onClick={openAddDialog} className="w-full sm:w-auto">
                   <Plus className="h-4 w-4 mr-2" />
                   Tilføj reservedel
                 </Button>

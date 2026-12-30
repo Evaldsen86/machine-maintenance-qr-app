@@ -66,7 +66,7 @@ export function printFullMachineData(machine: Machine): boolean {
 
   if (machine.equipment && machine.equipment.length > 0) {
     html += `<h2>Udstyr</h2><div class="info-section">`;
-    machine.equipment.forEach((eq, i) => {
+    machine.equipment.forEach((eq) => {
       const specs = eq.specifications ? Object.entries(eq.specifications).map(([k, v]) => `${k}: ${v}`).join(', ') : '';
       html += `<div class="record"><div class="record-header"><span class="record-type">${getEquipmentTypeName(eq.type)}</span></div><div class="record-description">${eq.model}</div>${specs ? `<div class="record-performer">${specs}</div>` : ''}</div>`;
     });

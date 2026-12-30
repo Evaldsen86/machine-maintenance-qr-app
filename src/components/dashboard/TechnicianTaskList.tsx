@@ -16,7 +16,6 @@ import {
   ArrowDown,
   Circle,
 } from 'lucide-react';
-import { translateType } from '@/utils/equipmentTranslations';
 import { getStatusDetails } from '@/utils/equipmentTranslations';
 import {
   sortTasksByPriority,

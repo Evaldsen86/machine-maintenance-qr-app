@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, X, Box, View } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X, Box } from 'lucide-react';
 import { Button } from "@/components/ui/button";
 import { Model3D } from '@/types';
-import { isValidModel3D, isARSupported } from '@/utils/model3DUtils';
+import { isValidModel3D } from '@/utils/model3DUtils';
 import Model3DViewer from './Model3DViewer';
 import ThumbnailStrip from './ThumbnailStrip';
 

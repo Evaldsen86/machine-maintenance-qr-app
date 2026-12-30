@@ -1,7 +1,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Model3D } from '@/types';
-import { Box, Boxes, Image as ImageIcon, View, Smartphone } from 'lucide-react';
+import { Box, Boxes, Image as ImageIcon, Smartphone } from 'lucide-react';
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { 
@@ -9,7 +9,6 @@ import {
   isUSDZSupported, 
   get3DSupportMessage, 
   isARSupported, 
-  getARSupportMessage,
   loadModelViewerScript,
 } from '@/utils/model3DUtils';
 import { toast } from "@/hooks/use-toast";

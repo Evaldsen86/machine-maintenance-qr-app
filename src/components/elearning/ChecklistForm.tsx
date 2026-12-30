@@ -1,7 +1,4 @@
 import { useState, useEffect } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import * as z from 'zod';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,10 +18,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useAuth } from '@/hooks/useAuth';
 import { MachineChecklist, ChecklistItem, ChecklistFrequency, Machine } from '@/types';
 import { toast } from "@/components/ui/use-toast";
-import { Plus, X, Trash2, GripVertical } from 'lucide-react';
+import { Plus, Trash2, GripVertical } from 'lucide-react';
 
 interface ChecklistFormProps {
   isOpen: boolean;
@@ -41,7 +37,6 @@ const ChecklistForm: React.FC<ChecklistFormProps> = ({
   machines,
   existingChecklist
 }) => {
-  const { user } = useAuth();
   const [selectedMachineId, setSelectedMachineId] = useState<string>(existingChecklist?.machineId || '');
   const [dailyChecks, setDailyChecks] = useState<ChecklistItem[]>(existingChecklist?.dailyChecks || []);
   const [weeklyChecks, setWeeklyChecks] = useState<ChecklistItem[]>(existingChecklist?.weeklyChecks || []);
@@ -192,7 +187,7 @@ const ChecklistForm: React.FC<ChecklistFormProps> = ({
               Ingen {label.toLowerCase()} tilføjet endnu
             </p>
           ) : (
-            items.map((item, index) => (
+            items.map((item) => (
               <div key={item.id} className="flex items-start gap-2 p-2 bg-muted rounded">
                 <GripVertical className="h-4 w-4 text-muted-foreground mt-2 flex-shrink-0" />
                 <div className="flex-1 space-y-2">

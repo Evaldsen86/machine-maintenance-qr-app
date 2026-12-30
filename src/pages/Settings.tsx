@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Card, 
@@ -23,25 +23,20 @@ import {
 } from "@/components/ui/dialog";
 import { 
   UserCog, 
-  Settings as SettingsIcon, 
-  Database, 
   Bell,
   Check,
   AtSign,
-  Clock,
   Calendar,
   Droplets,
   Wrench,
   Download,
   Trash2,
-  PlusCircle
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { EquipmentSpecificInterval, EquipmentType, NotificationSettings } from '@/types';
 import {
   Select,
@@ -50,16 +45,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  ToggleGroup,
-  ToggleGroupItem
-} from "@/components/ui/toggle-group";
 import { Separator } from "@/components/ui/separator";
 import { equipmentTranslations } from '@/utils/equipmentTranslations';
 import TimeEntryNotificationSettings from '@/components/settings/TimeEntryNotificationSettings';
 
 const Settings = () => {
-  const { user, canManageUsers } = useAuth();
+  const { canManageUsers } = useAuth();
   const navigate = useNavigate();
   
   const [notificationDialogOpen, setNotificationDialogOpen] = useState(false);
@@ -106,7 +97,6 @@ const Settings = () => {
   
   const [serviceEmailRecipient, setServiceEmailRecipient] = useState('');
   const [lubricationEmailRecipient, setLubricationEmailRecipient] = useState('');
-  const [selectedEquipmentType, setSelectedEquipmentType] = useState<EquipmentType | null>(null);
   const [exportProgress, setExportProgress] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
 
@@ -124,7 +114,7 @@ const Settings = () => {
   const handleEquipmentIntervalChange = (equipmentType: EquipmentType, key: keyof Omit<EquipmentSpecificInterval, 'equipmentType'>, value: any) => {
     setNotificationSettings(prev => ({
       ...prev,
-      equipmentSpecificIntervals: prev.equipmentSpecificIntervals.map(item => 
+      equipmentSpecificIntervals: (prev.equipmentSpecificIntervals || []).map(item => 
         item.equipmentType === equipmentType 
           ? { ...item, [key]: typeof value === 'boolean' ? !item[key as keyof typeof item] : value }
           : item
@@ -176,7 +166,7 @@ const Settings = () => {
 
     setNotificationSettings(prev => ({
       ...prev,
-      serviceRecipients: [...prev.serviceRecipients, serviceEmailRecipient.trim()]
+      serviceRecipients: [...(prev.serviceRecipients || []), serviceEmailRecipient.trim()]
     }));
     setServiceEmailRecipient('');
   };
@@ -184,7 +174,7 @@ const Settings = () => {
   const removeServiceEmailRecipient = (email: string) => {
     setNotificationSettings(prev => ({
       ...prev,
-      serviceRecipients: prev.serviceRecipients.filter(r => r !== email)
+      serviceRecipients: (prev.serviceRecipients || []).filter(r => r !== email)
     }));
   };
   
@@ -200,7 +190,7 @@ const Settings = () => {
 
     setNotificationSettings(prev => ({
       ...prev,
-      lubricationRecipients: [...prev.lubricationRecipients, lubricationEmailRecipient.trim()]
+      lubricationRecipients: [...(prev.lubricationRecipients || []), lubricationEmailRecipient.trim()]
     }));
     setLubricationEmailRecipient('');
   };
@@ -208,7 +198,7 @@ const Settings = () => {
   const removeLubricationEmailRecipient = (email: string) => {
     setNotificationSettings(prev => ({
       ...prev,
-      lubricationRecipients: prev.lubricationRecipients.filter(r => r !== email)
+      lubricationRecipients: (prev.lubricationRecipients || []).filter(r => r !== email)
     }));
   };
 
@@ -657,7 +647,7 @@ const Settings = () => {
               <div className="space-y-2 mt-4">
                 <label className="text-sm font-medium">Dage før deadline</label>
                 <Select
-                  value={notificationSettings.daysBeforeDeadline.toString()}
+                  value={(notificationSettings.daysBeforeDeadline ?? 3).toString()}
                   onValueChange={(value) => 
                     handleNotificationChange('daysBeforeDeadline', parseInt(value))
                   }
@@ -699,9 +689,9 @@ const Settings = () => {
                   </Button>
                 </div>
                 
-                {notificationSettings.serviceRecipients.length > 0 ? (
+                {(notificationSettings.serviceRecipients || []).length > 0 ? (
                   <div className="mt-2 space-y-2 max-h-[150px] overflow-y-auto">
-                    {notificationSettings.serviceRecipients.map((email) => (
+                    {(notificationSettings.serviceRecipients || []).map((email) => (
                       <div key={email} className="flex items-center justify-between bg-muted p-2 rounded-md">
                         <span className="text-sm flex items-center">
                           <AtSign className="h-3 w-3 mr-1" />
@@ -839,9 +829,9 @@ const Settings = () => {
                   </Button>
                 </div>
                 
-                {notificationSettings.lubricationRecipients.length > 0 ? (
+                {(notificationSettings.lubricationRecipients || []).length > 0 ? (
                   <div className="mt-2 space-y-2 max-h-[150px] overflow-y-auto">
-                    {notificationSettings.lubricationRecipients.map((email) => (
+                    {(notificationSettings.lubricationRecipients || []).map((email) => (
                       <div key={email} className="flex items-center justify-between bg-muted p-2 rounded-md">
                         <span className="text-sm flex items-center">
                           <AtSign className="h-3 w-3 mr-1" />

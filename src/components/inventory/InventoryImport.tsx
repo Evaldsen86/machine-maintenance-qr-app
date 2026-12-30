@@ -37,8 +37,6 @@ const parseCsvLine = (line: string, delimiter: ',' | ';' = ','): string[] => {
   return result;
 };
 
-const defaultColumns = ['name', 'partNumber', 'quantity', 'minQuantity', 'unit', 'unitPrice', 'location'];
-
 interface InventoryImportProps {
   onImport: (parts: InventoryPart[]) => Promise<void>;
 }
@@ -69,7 +67,7 @@ const InventoryImport: React.FC<InventoryImportProps> = ({ onImport }) => {
       const cols = parseCsvLine(text, detectCsvDelimiter(text));
       setHeaders(cols);
       const map: Record<string, string> = {};
-      cols.forEach((h, i) => {
+      cols.forEach((h) => {
         const lower = h.toLowerCase();
         if (lower.includes('navn') || lower.includes('name')) map[h] = 'name';
         else if (lower.includes('art') || lower.includes('part') || lower.includes('nummer')) map[h] = 'partNumber';

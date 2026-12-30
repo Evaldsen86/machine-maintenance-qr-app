@@ -1,6 +1,4 @@
-import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import Navbar from '@/components/Navbar';
 import { Button } from "@/components/ui/button";
 import { ArrowLeft } from 'lucide-react';
 import MachineAddForm from '@/components/machine/MachineAddForm';
@@ -80,11 +78,9 @@ const AddMachine = () => {
   
   return (
     <div className="min-h-screen flex flex-col bg-background">
-      <Navbar />
-      
       <main className="flex-1">
         <div className="page-container py-6">
-          <div className="flex items-center gap-3 mb-6">
+          <div className="mb-4 flex flex-wrap items-center gap-3">
             <Button 
               variant="outline" 
               size="sm" 
@@ -94,7 +90,6 @@ const AddMachine = () => {
               <ArrowLeft className="h-4 w-4 mr-1" />
               Tilbage til dashboard
             </Button>
-            <h1 className="text-2xl font-semibold">Tilføj Ny Maskine</h1>
           </div>
           
           <MachineAddForm 
