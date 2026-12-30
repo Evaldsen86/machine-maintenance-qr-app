@@ -34,11 +34,12 @@ import OfferPanel from '@/components/dashboard/OfferPanel';
 import { useAuth } from '@/hooks/useAuth';
 import { useMachines } from '@/hooks/useMachines';
 import QRScanner from '@/components/QRScanner';
-import { Machine, Task } from '@/types';
+import { Machine, Task, User } from '@/types';
 import { mockUsers } from '@/data/mockData';
-import { toast } from "@/components/ui/use-toast";
 import { isApiConfigured } from '@/lib/apiClient';
-import { refuseUnsavedApiTaskWrite } from '@/lib/apiTaskWrite';
+import { useCompanyAssignees } from '@/hooks/useAssigneeName';
+import { getTaskAssigneeIds } from '@/utils/taskAssignees';
+import { toast } from "@/components/ui/use-toast";
 
 const Dashboard = () => {
   const { user, hasPermission } = useAuth();
@@ -64,15 +65,31 @@ const Dashboard = () => {
   const [dashboardMachine, setDashboardMachine] = useState<Machine | null>(null);
   const [showTaskDialog, setShowTaskDialog] = useState(false);
 
+  const apiMode = isApiConfigured();
+  const companyAssignees = useCompanyAssignees(apiMode);
   const technicians = React.useMemo(() => {
+    const technicianRoles = ['technician', 'mechanic', 'blacksmith', 'admin'];
+    if (apiMode) {
+      const assignedIds = new Set(
+        machines.flatMap((machine) => (machine.tasks || []).flatMap((task) => getTaskAssigneeIds(task)))
+      );
+      return companyAssignees
+        .filter((u) => technicianRoles.includes(u.role) || assignedIds.has(u.id))
+        .map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          role: (technicianRoles.includes(u.role) ? u.role : 'technician') as User['role'],
+        }));
+    }
     const stored = localStorage.getItem('users');
     try {
       const users = stored ? JSON.parse(stored) : mockUsers;
-      return users.filter((u: { role: string }) => ['technician', 'mechanic', 'blacksmith', 'admin'].includes(u.role));
+      return users.filter((u: { role: string }) => technicianRoles.includes(u.role));
     } catch {
-      return mockUsers.filter(u => ['technician', 'mechanic', 'blacksmith', 'admin'].includes(u.role));
+      return mockUsers.filter(u => technicianRoles.includes(u.role));
     }
-  }, []);
+  }, [apiMode, companyAssignees, machines]);
 
   useEffect(() => {
     if (tabFromUrl && ['grid', 'map', 'tasks', 'calendar', 'offers', 'qr', 'leader'].includes(tabFromUrl)) {
@@ -91,12 +108,11 @@ const Dashboard = () => {
     setShowTaskDialog(true);
   };
 
-  const handleTaskUpdateFromDialog = (updatedTask: Task) => {
-    if (refuseUnsavedApiTaskWrite()) return false;
-    if (dashboardMachine) {
-      updateTask(dashboardMachine.id, updatedTask.id, updatedTask);
-      setDashboardTask(updatedTask);
-    }
+  const handleTaskUpdateFromDialog = async (updatedTask: Task) => {
+    if (!dashboardMachine) return false;
+    const saved = await updateTask(dashboardMachine.id, updatedTask.id, updatedTask);
+    if (saved === false) return false;
+    setDashboardTask(updatedTask);
     return true;
   };
   
@@ -354,11 +370,6 @@ const Dashboard = () => {
               </TabsContent>
 
               <TabsContent value="tasks" className="space-y-4">
-                {isApiConfigured() && (
-                  <p className="text-sm text-muted-foreground">
-                    Opgaver kan ikke redigeres eller fuldføres, når API er slået til. Ændringer bliver ikke gemt.
-                  </p>
-                )}
                 <div className="flex gap-2 mb-4">
                   <Button
                     variant={taskViewMode === 'machine' ? 'default' : 'outline'}
@@ -378,10 +389,9 @@ const Dashboard = () => {
                 {taskViewMode === 'machine' ? (
                   <TaskOverview 
                     machines={machines} 
-                    onTaskUpdate={(updatedTask, machineId) => {
-                      if (refuseUnsavedApiTaskWrite()) return false;
-                      updateTask(machineId, updatedTask.id, updatedTask);
-                      return true;
+                    onTaskUpdate={async (updatedTask, machineId) => {
+                      const saved = await updateTask(machineId, updatedTask.id, updatedTask);
+                      return saved !== false;
                     }}
                   />
                 ) : (

@@ -128,6 +128,12 @@ enum CustomerStatus {
   inactive
 }
 
+enum BillingMode {
+  time_and_material
+  fixed_price
+  non_billable
+}
+
 enum EmailOutboxStatus {
   pending
   processing
@@ -171,6 +177,9 @@ model Company {
   offerLines        OfferLine[]
   auditLogs         AuditLog[]
   customers         Customer[]
+  projects          Project[]
+  workOrders        WorkOrder[]
+  numberSequences   NumberSequence[]
   timeEntries       TimeEntry[]
   timeEntryParts    TimeEntryPart[]
   payrollExports    PayrollExport[]
@@ -227,6 +236,9 @@ model User {
   timeEntriesRejected TimeEntry[] @relation("TimeEntryRejectedBy")
   payrollExports    PayrollExport[]
   invoicesCreated   Invoice[]   @relation("InvoiceCreatedBy")
+  projectsManaged   Project[]   @relation("ProjectManager")
+  workOrdersResponsible WorkOrder[] @relation("WorkOrderResponsible")
+  workOrdersApproved WorkOrder[] @relation("WorkOrderApprovedBy")
   emailOutbox       EmailOutbox[] @relation("EmailOutboxRecipientUser")
   notifications     Notification[]
   authSessions      AuthSession[]
@@ -326,6 +338,7 @@ model Machine {
   oilInformation     OilInformation[]
   offers             Offer[]
   timeEntries        TimeEntry[]
+  workOrders         WorkOrder[]
   publicProfile      MachinePublicProfile?
   publicImages       MachinePublicImage[]
   equipment          MachineEquipment[]
@@ -429,6 +442,7 @@ model Task {
   id               String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   companyId        String       @map("company_id") @db.Uuid
   machineId        String       @map("machine_id") @db.Uuid
+  workOrderId      String?      @map("work_order_id") @db.Uuid
   createdByUserId  String?      @map("created_by_user_id") @db.Uuid
   title            String
   description      String?
@@ -446,6 +460,7 @@ model Task {
 
   company          Company      @relation(fields: [companyId], references: [id], onDelete: Restrict)
   machine          Machine      @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  workOrder        WorkOrder?   @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
   createdBy        User?        @relation("TaskCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
   assignees        TaskAssignee[]
   maintenanceLinks MaintenanceRecord[] @relation("MaintenanceTask")
@@ -453,6 +468,7 @@ model Task {
   timeEntries      TimeEntry[]
 
   @@index([companyId, machineId])
+  @@index([companyId, workOrderId])
   @@index([companyId, status])
   @@index([companyId, priority])
   @@index([companyId, dueDate])
@@ -591,6 +607,7 @@ model Offer {
   id               String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   companyId        String      @map("company_id") @db.Uuid
   machineId        String?     @map("machine_id") @db.Uuid
+  customerId       String?     @map("customer_id") @db.Uuid
   createdByUserId  String?     @map("created_by_user_id") @db.Uuid
   offerNumber      String      @map("offer_number")
   customerName     String      @map("customer_name")
@@ -610,13 +627,17 @@ model Offer {
 
   company          Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
   machine          Machine?    @relation(fields: [machineId], references: [id], onDelete: SetNull)
+  customer         Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
   createdBy        User?       @relation("OfferCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
   lines            OfferLine[]
   timeEntries      TimeEntry[]
+  projects         Project[]
+  workOrders       WorkOrder[]
 
   @@unique([companyId, offerNumber])
   @@index([companyId, status])
   @@index([companyId, machineId])
+  @@index([companyId, customerId])
   @@index([companyId, deletedAt])
   @@map("offers")
 }
@@ -677,26 +698,118 @@ model AuditLog {
 // --- Time registration (production proposal — see docs/TIME_REGISTRATION_PRODUCTION_DESIGN.md) ---
 
 model Customer {
-  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId    String         @map("company_id") @db.Uuid
-  name         String
-  email        String?
-  phone        String?
-  externalRef  String?        @map("external_ref")
-  status       CustomerStatus @default(active)
-  metadata     Json?
-  createdAt    DateTime       @default(now()) @map("created_at")
-  updatedAt    DateTime       @updatedAt @map("updated_at")
-  deletedAt    DateTime?      @map("deleted_at")
+  id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId        String         @map("company_id") @db.Uuid
+  name             String
+  email            String?
+  phone            String?
+  externalRef      String?        @map("external_ref")
+  registrationNo   String?        @map("registration_no")
+  addressLine1     String?        @map("address_line_1")
+  addressLine2     String?        @map("address_line_2")
+  city             String?
+  postalCode       String?        @map("postal_code")
+  country          String?
+  status           CustomerStatus @default(active)
+  metadata         Json?
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+  deletedAt        DateTime?      @map("deleted_at")
 
-  company      Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  timeEntries  TimeEntry[]
-  invoices     Invoice[]
+  company          Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  timeEntries      TimeEntry[]
+  invoices         Invoice[]
+  offers           Offer[]
+  projects         Project[]
+  workOrders       WorkOrder[]
 
   @@index([companyId, status])
   @@index([companyId, deletedAt])
   @@index([companyId, name])
   @@map("customers")
+}
+
+model NumberSequence {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  scope      String
+  prefix     String
+  nextValue  Int      @default(1) @map("next_value")
+  padding    Int      @default(4)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, scope])
+  @@map("number_sequences")
+}
+
+model Project {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId      String    @map("company_id") @db.Uuid
+  number         String
+  name           String
+  customerId     String    @map("customer_id") @db.Uuid
+  managerUserId  String    @map("manager_user_id") @db.Uuid
+  offerId        String?   @map("offer_id") @db.Uuid
+  status         String    @default("open")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  deletedAt      DateTime? @map("deleted_at")
+
+  company        Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  customer       Customer  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  manager        User      @relation("ProjectManager", fields: [managerUserId], references: [id], onDelete: Restrict)
+  offer          Offer?    @relation(fields: [offerId], references: [id], onDelete: SetNull)
+  workOrders     WorkOrder[]
+
+  @@unique([companyId, number])
+  @@index([companyId, customerId])
+  @@index([companyId, managerUserId])
+  @@index([companyId, status])
+  @@index([companyId, deletedAt])
+  @@map("projects")
+}
+
+model WorkOrder {
+  id                  String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId           String      @map("company_id") @db.Uuid
+  number              String
+  title               String
+  projectId           String?     @map("project_id") @db.Uuid
+  customerId          String?     @map("customer_id") @db.Uuid
+  machineId           String?     @map("machine_id") @db.Uuid
+  offerId             String?     @map("offer_id") @db.Uuid
+  responsibleUserId   String      @map("responsible_user_id") @db.Uuid
+  billingMode         BillingMode @default(time_and_material) @map("billing_mode")
+  status              String      @default("open")
+  completedAt         DateTime?   @map("completed_at")
+  approvedAt          DateTime?   @map("approved_at")
+  approvedByUserId    String?     @map("approved_by_user_id") @db.Uuid
+  billingHoldReason   String?     @map("billing_hold_reason")
+  createdAt           DateTime    @default(now()) @map("created_at")
+  updatedAt           DateTime    @updatedAt @map("updated_at")
+  deletedAt           DateTime?   @map("deleted_at")
+
+  company             Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  project             Project?    @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  customer            Customer?   @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  machine             Machine?    @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  offer               Offer?      @relation(fields: [offerId], references: [id], onDelete: SetNull)
+  responsible         User        @relation("WorkOrderResponsible", fields: [responsibleUserId], references: [id], onDelete: Restrict)
+  approvedBy          User?       @relation("WorkOrderApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  tasks               Task[]
+  timeEntries         TimeEntry[]
+
+  @@unique([companyId, number])
+  @@index([companyId, customerId])
+  @@index([companyId, projectId])
+  @@index([companyId, machineId])
+  @@index([companyId, status])
+  @@index([companyId, deletedAt])
+  @@map("work_orders")
 }
 
 model TimeEntry {
@@ -707,6 +820,7 @@ model TimeEntry {
   taskId               String?          @map("task_id") @db.Uuid
   customerId           String?          @map("customer_id") @db.Uuid
   offerId              String?          @map("offer_id") @db.Uuid
+  workOrderId          String?          @map("work_order_id") @db.Uuid
   startTime            DateTime         @map("start_time")
   endTime              DateTime?        @map("end_time")
   durationMinutes      Int?             @map("duration_minutes")
@@ -739,6 +853,7 @@ model TimeEntry {
   task                 Task?            @relation(fields: [taskId], references: [id], onDelete: SetNull)
   customer             Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
   offer                Offer?           @relation(fields: [offerId], references: [id], onDelete: SetNull)
+  workOrder            WorkOrder?       @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
   approvedBy           User?            @relation("TimeEntryApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
   rejectedBy           User?            @relation("TimeEntryRejectedBy", fields: [rejectedByUserId], references: [id], onDelete: SetNull)
   payrollExport        PayrollExport?   @relation(fields: [payrollExportId], references: [id], onDelete: SetNull)
@@ -751,6 +866,7 @@ model TimeEntry {
   @@index([companyId, userId, status])
   @@index([companyId, taskId])
   @@index([companyId, machineId])
+  @@index([companyId, workOrderId])
   @@index([companyId, submittedAt])
   @@index([companyId, payrollExportId])
   @@index([companyId, invoiceId])

@@ -28,6 +28,11 @@ export interface Capabilities {
   readAutomation?: boolean;
   manageAutomation?: boolean;
   manageUsers?: boolean;
+  readCustomers?: boolean;
+  manageCustomers?: boolean;
+  readWorkOrders?: boolean;
+  manageWorkOrders?: boolean;
+  writeTasks?: boolean;
 }
 
 export interface Location {
@@ -136,6 +141,9 @@ export interface Task {
   invoiceId?: string;
   /** Link til tilbud når opgaven er oprettet fra et accepteret tilbud */
   offerId?: string;
+  workOrderId?: string;
+  workOrderNumber?: string;
+  completedAt?: string;
 }
 
 export interface ServiceRecord {

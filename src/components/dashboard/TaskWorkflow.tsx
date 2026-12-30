@@ -23,14 +23,15 @@ import {
 } from 'lucide-react';
 import { translateType } from '@/utils/equipmentTranslations';
 import { getStatusDetails } from '@/utils/equipmentTranslations';
-import { mockUsers } from '@/data/mockData';
 import { addDays, formatDateTime, formatDuration } from '@/utils/dateUtils';
+import { useAssigneeName } from '@/hooks/useAssigneeName';
 import { formatCurrency } from '@/utils/currencyUtils';
 import InvoiceGenerator from '@/components/invoice/InvoiceGenerator';
 import InvoicePreview from '@/components/invoice/InvoicePreview';
 import { useInvoices } from '@/hooks/useInvoices';
 import { useNavigate } from 'react-router-dom';
 import { refuseUnsavedApiTaskWrite } from '@/lib/apiTaskWrite';
+import { isApiConfigured } from '@/lib/apiClient';
 import PartsManager from '@/components/machine/PartsManager';
 import { useInventory } from '@/hooks/useInventory';
 import {
@@ -47,7 +48,7 @@ import {
 interface TaskWorkflowProps {
   task: Task;
   machine: Machine;
-  onTaskUpdate: (task: Task) => boolean | void;
+  onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
   onTimeEntryUpdate?: (entry: TimeEntry) => void;
 }
 
@@ -121,13 +122,28 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
   const canApprove = hasPermission('admin');
   const isAssignedToMe = isTaskAssignedToCurrentUser(task, user);
 
-  const startWorking = () => {
-    if (refuseUnsavedApiTaskWrite()) return;
+  const startWorking = async () => {
     if (!user) {
       toast({
         variant: "destructive",
         title: "Fejl",
         description: "Du skal være logget ind for at starte arbejde.",
+      });
+      return;
+    }
+
+    if (task.status === 'pending' || task.status === 'ready-for-repair') {
+      const updatedTask: Task = {
+        ...task,
+        status: 'in-progress'
+      };
+      if ((await onTaskUpdate(updatedTask)) === false) return;
+    }
+
+    if (isApiConfigured()) {
+      toast({
+        title: "Opgave startet",
+        description: "Status er gemt. Tiden registreres på maskinsiden.",
       });
       return;
     }
@@ -147,15 +163,6 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     setCurrentTimeEntry(newTimeEntry);
     setIsWorking(true);
     setPartsUsed([]);
-
-    // Update task status to in-progress if not already
-    if (task.status === 'pending' || task.status === 'ready-for-repair') {
-      const updatedTask: Task = {
-        ...task,
-        status: 'in-progress'
-      };
-      if (onTaskUpdate(updatedTask) === false) return;
-    }
 
     // Save time entry (multiple people can have active entries)
     const existingEntries = JSON.parse(localStorage.getItem(`time_entries_${machine.id}`) || '[]');
@@ -214,7 +221,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       ...task,
       status: 'completed'
     };
-    if (onTaskUpdate(updatedTask) === false) return;
+    if ((await onTaskUpdate(updatedTask)) === false) return;
 
     // Save time entry
     const existingEntries = JSON.parse(localStorage.getItem(`time_entries_${machine.id}`) || '[]');
@@ -237,7 +244,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
         ...task,
         status: 'pending'
       };
-      if (onTaskUpdate(updatedTask) === false) return;
+      if ((await onTaskUpdate(updatedTask)) === false) return;
     }
 
     if (onTimeEntryUpdate) {
@@ -270,8 +277,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     }
   }, [partsUsed, currentTimeEntry?.id, isWorking, machine.id, task.title, task.timeEntryId]);
 
-  const approveTask = () => {
-    if (refuseUnsavedApiTaskWrite()) return;
+  const approveTask = async () => {
     if (!user) return;
 
     const updatedTask: Task = {
@@ -280,7 +286,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       approvedAt: new Date().toISOString(),
       status: 'approved'
     };
-    if (onTaskUpdate(updatedTask) === false) return;
+    if ((await onTaskUpdate(updatedTask)) === false) return;
 
     toast({
       title: "Opgave godkendt",
@@ -288,8 +294,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     });
   };
 
-  const handleAssignToMe = () => {
-    if (refuseUnsavedApiTaskWrite()) return;
+  const handleAssignToMe = async () => {
     const uid = user?.id || user?.name || '';
     const updated = addAssigneeToTask(task, uid);
     if (!updated) {
@@ -306,7 +311,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       ...updated,
       status: task.status === 'in-progress' ? 'in-progress' : 'pending',
     };
-    if (onTaskUpdate(updatedTask) === false) return;
+    if ((await onTaskUpdate(updatedTask)) === false) return;
 
     toast({
       title: 'Opgave tildelt',
@@ -357,10 +362,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     }
   };
 
-  const getUserName = (userId: string) => {
-    const user = mockUsers.find(u => u.id === userId);
-    return user?.name || userId;
-  };
+  const getUserName = useAssigneeName();
 
   const totalTime = timeEntries
     .filter(entry => entry.status === 'completed' || entry.status === 'approved')

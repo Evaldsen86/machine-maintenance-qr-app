@@ -18,16 +18,16 @@ import {
 } from 'lucide-react';
 import { translateType } from '@/utils/equipmentTranslations';
 import { getStatusDetails } from '@/utils/equipmentTranslations';
-import { mockUsers } from '@/data/mockData';
 import { formatCurrency } from '@/utils/currencyUtils';
+import { useAssigneeName } from '@/hooks/useAssigneeName';
 import TaskDialog from '@/components/dashboard/TaskDialog';
 import TaskForm from '@/components/service/TaskForm';
 import { formatTaskAssignees } from '@/utils/taskAssignees';
 
 interface MachineTasksListProps {
   machine: Machine;
-  onTaskUpdate: (task: Task) => boolean | void;
-  onTaskSubmit?: (task: Task) => void;
+  onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
+  onTaskSubmit?: (task: Task) => void | boolean | Promise<void | boolean>;
 }
 
 const MachineTasksList: React.FC<MachineTasksListProps> = ({ machine, onTaskUpdate, onTaskSubmit }) => {
@@ -61,31 +61,29 @@ const MachineTasksList: React.FC<MachineTasksListProps> = ({ machine, onTaskUpda
     }
   };
 
-  const getUserName = (userId: string) => {
-    const user = mockUsers.find(u => u.id === userId);
-    return user?.name || userId;
-  };
+  const getUserName = useAssigneeName();
 
   const handleTaskClick = (task: Task) => {
     setSelectedTask(task);
     setShowTaskDialog(true);
   };
 
-  const handleTaskUpdate = (updatedTask: Task) => {
-    if (onTaskUpdate(updatedTask) === false) return false;
+  const handleTaskUpdate = async (updatedTask: Task) => {
+    if ((await onTaskUpdate(updatedTask)) === false) return false;
     setSelectedTask(updatedTask);
     return true;
   };
 
-  const handleTaskSubmit = (newTask: Task) => {
+  const handleTaskSubmit = async (newTask: Task) => {
     if (onTaskSubmit) {
-      onTaskSubmit(newTask);
+      if ((await onTaskSubmit(newTask)) === false) return false;
       setShowTaskForm(false);
       toast({
         title: "Opgave oprettet",
         description: `${newTask.title} er blevet oprettet.`,
       });
     }
+    return true;
   };
 
   if (tasks.length === 0) {

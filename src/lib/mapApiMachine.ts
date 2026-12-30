@@ -1,4 +1,5 @@
 import { Equipment, EquipmentType, Machine, MachineStatus, Model3D, UserRole } from '@/types';
+import { ApiTask, mapApiTask } from '@/lib/mapApiTask';
 
 export interface ApiEquipment {
   id: string;
@@ -33,6 +34,7 @@ export interface ApiMachine {
   editPermissions?: UserRole[];
   createdAt?: string;
   equipment?: ApiEquipment[];
+  tasks?: ApiTask[];
   qrCode?: string | null;
   publicUrl?: string | null;
   metadata?: Record<string, unknown> | null;
@@ -97,7 +99,7 @@ export const mapApiMachine = (row: ApiMachine): Machine => {
     createdAt: row.createdAt,
     serviceHistory: [],
     lubricationHistory: [],
-    tasks: [],
+    tasks: (row.tasks || []).map(mapApiTask),
     documents: [],
     oils: [],
     maintenanceSchedules: [],

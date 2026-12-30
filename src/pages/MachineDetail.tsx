@@ -50,7 +50,7 @@ const MachineDetail = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { isAuthenticated, user, hasPermission } = useAuth();
-  const { getMachine, updateTask, updateMachine, deleteMachine, ready } = useMachines();
+  const { getMachine, updateTask, addTask, updateMachine, deleteMachine, ready } = useMachines();
   const [selectedEquipmentType, setSelectedEquipmentType] = useState<string>('truck');
   const [machineDocuments, setMachineDocuments] = useState<Document[]>([]);
   const [machineOils, setMachineOils] = useState<OilType[]>([]);
@@ -76,7 +76,7 @@ const MachineDetail = () => {
     toast({
       variant: "destructive",
       title: "Registreringen blev ikke gemt",
-      description: "Service, smøring, opgaver, dokumenter og olier gemmes ikke på serveren endnu.",
+      description: "Service, smøring, dokumenter og olier gemmes ikke på serveren endnu.",
     });
     return true;
   };
@@ -391,32 +391,38 @@ const MachineDetail = () => {
     }
   };
   
-  const handleTaskSubmit = (task: Task) => {
-    if (refuseUnsavedApiWrite()) return;
-    setTasksState(prevTasks => [task, ...prevTasks]);
-    
-    setMachineState(prevState => {
-      if (!prevState) return undefined;
-      
-      const updatedMachine = {
-        ...prevState,
-        tasks: [task, ...(prevState.tasks || [])]
-      };
-      
-      updateMachineInStorage(updatedMachine);
-      
-      return updatedMachine;
-    });
-    
+  const handleTaskSubmit = async (task: Task) => {
+    if (!machineState) return false;
+    if (isApiConfigured()) {
+      const saved = await addTask(machineState.id, task);
+      if (!saved) return false;
+      setTasksState(prevTasks => [saved, ...prevTasks.filter((row) => row.id !== saved.id)]);
+      setMachineState(prevState => prevState ? { ...prevState, tasks: [saved, ...(prevState.tasks || []).filter((row) => row.id !== saved.id)] } : prevState);
+    } else {
+      setTasksState(prevTasks => [task, ...prevTasks]);
+      setMachineState(prevState => {
+        if (!prevState) return undefined;
+        const updatedMachine = {
+          ...prevState,
+          tasks: [task, ...(prevState.tasks || [])]
+        };
+        updateMachineInStorage(updatedMachine);
+        return updatedMachine;
+      });
+    }
     toast({
       title: "Opgave oprettet",
       description: `Ny opgave "${task.title}" er blevet oprettet.`,
     });
+    return true;
   };
   
-  const handleTaskComplete = (taskId: string, completedBy: string) => {
-    if (refuseUnsavedApiWrite()) return;
+  const handleTaskComplete = async (taskId: string, completedBy: string) => {
     if (processingAction) return;
+    if (isApiConfigured() && machineState) {
+      const saved = await updateTask(machineState.id, taskId, { status: 'completed', assignedTo: completedBy });
+      if (saved === false) return;
+    }
     
     try {
       setProcessingAction(true);
@@ -445,7 +451,7 @@ const MachineDetail = () => {
         
         // Use setTimeout to prevent UI blocking
         setTimeout(() => {
-          updateMachineInStorage(updatedMachine);
+          if (!isApiConfigured()) updateMachineInStorage(updatedMachine);
           setProcessingAction(false);
           
           toast({
@@ -468,15 +474,17 @@ const MachineDetail = () => {
     }
   };
 
-  const handleTaskUpdate = (updatedTask: Task) => {
-    if (refuseUnsavedApiWrite()) return;
-    if (processingAction || !machineState) return;
+  const handleTaskUpdate = async (updatedTask: Task) => {
+    if (processingAction || !machineState) return false;
     
     try {
       setProcessingAction(true);
       
-      // Update task using the hook
-      updateTask(machineState.id, updatedTask.id, updatedTask);
+      const saved = await updateTask(machineState.id, updatedTask.id, updatedTask);
+      if (saved === false) {
+        setProcessingAction(false);
+        return false;
+      }
       
       // Update local state
       setTasksState(prevTasks => prevTasks.map(task => 
@@ -502,6 +510,7 @@ const MachineDetail = () => {
         title: "Opgave opdateret",
         description: "Opgavedetaljerne er blevet gemt.",
       });
+      return true;
     } catch (error) {
       console.error("Error updating task:", error);
       setProcessingAction(false);
@@ -511,6 +520,7 @@ const MachineDetail = () => {
         title: "Fejl ved opdatering af opgave",
         description: "Der opstod en fejl. Prøv venligst igen.",
       });
+      return false;
     }
   };
   
@@ -662,7 +672,7 @@ const MachineDetail = () => {
     }
 
     if (apiRecordsUnavailable && machineState) {
-      const collectionChanged = (['serviceHistory', 'lubricationHistory', 'tasks', 'documents', 'oils', 'maintenanceSchedules'] as const)
+      const collectionChanged = (['serviceHistory', 'lubricationHistory', 'documents', 'oils', 'maintenanceSchedules'] as const)
         .some((key) => JSON.stringify(machineState[key] || []) !== JSON.stringify(updatedMachine[key] || []));
       const persistableChanged = persistableMachinePatch({
         name: updatedMachine.name !== machineState.name ? updatedMachine.name : undefined,
@@ -772,6 +782,7 @@ const MachineDetail = () => {
               onDocumentUpdate={handleDocumentUpdate}
               onOilAdd={handleOilAdd}
               writesDisabled={apiRecordsUnavailable}
+              taskWritesDisabled={false}
             />
           </div>
         ) : (
@@ -795,6 +806,7 @@ const MachineDetail = () => {
               onDocumentUpdate={handleDocumentUpdate}
               onOilAdd={handleOilAdd}
               writesDisabled={apiRecordsUnavailable}
+              taskWritesDisabled={false}
             />
           </div>
         )}

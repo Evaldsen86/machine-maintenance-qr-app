@@ -45,7 +45,7 @@ export function isTaskAssignedToCurrentUser(
 export function assigneesPayloadFromIds(ids: string[]): Pick<Task, 'assignedTo' | 'assignedToIds'> {
   const u = uniqueOrderedIds(ids);
   if (u.length === 0) {
-    return { assignedTo: undefined, assignedToIds: undefined };
+    return { assignedTo: undefined, assignedToIds: [] };
   }
   if (u.length === 1) {
     return { assignedTo: u[0], assignedToIds: undefined };

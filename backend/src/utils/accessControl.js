@@ -24,6 +24,11 @@ const capabilitiesFor = (auth) => ({
   readAutomation: Boolean(isLeader(auth)),
   manageAutomation: Boolean(isAdmin(auth)),
   manageUsers: Boolean(isAdmin(auth)),
+  readCustomers: canReadMachines(auth),
+  manageCustomers: Boolean(isLeader(auth)),
+  readWorkOrders: canReadMachines(auth),
+  manageWorkOrders: Boolean(isLeader(auth)),
+  writeTasks: Boolean(isLeader(auth) || isTechnician(auth)),
 });
 
 module.exports = { PERMISSIONS, capabilitiesFor, isFinance };

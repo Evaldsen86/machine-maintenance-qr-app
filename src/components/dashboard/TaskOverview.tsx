@@ -25,14 +25,14 @@ import { translateType } from '@/utils/equipmentTranslations';
 import { getStatusDetails } from '@/utils/equipmentTranslations';
 import { formatCurrency } from '@/utils/currencyUtils';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { mockUsers } from '@/data/mockData';
 import { formatTaskAssignees } from '@/utils/taskAssignees';
+import { useAssigneeName } from '@/hooks/useAssigneeName';
 import TaskWorkflow from './TaskWorkflow';
 import TaskDialog from './TaskDialog';
 
 interface TaskOverviewProps {
   machines: Machine[];
-  onTaskUpdate?: (task: Task, machineId: string) => boolean | void;
+  onTaskUpdate?: (task: Task, machineId: string) => boolean | void | Promise<boolean | void>;
 }
 
 interface TaskWithMachine extends Task {
@@ -123,10 +123,7 @@ const TaskOverview: React.FC<TaskOverviewProps> = ({ machines, onTaskUpdate }) =
     }
   };
 
-  const getUserName = (userId: string) => {
-    const user = mockUsers.find(u => u.id === userId);
-    return user?.name || userId;
-  };
+  const getUserName = useAssigneeName();
 
   const handleTaskClick = (task: Task, machine: Machine) => {
     setSelectedTask(task);
@@ -134,9 +131,9 @@ const TaskOverview: React.FC<TaskOverviewProps> = ({ machines, onTaskUpdate }) =
     setShowTaskDialog(true);
   };
 
-  const handleTaskUpdate = (updatedTask: Task) => {
+  const handleTaskUpdate = async (updatedTask: Task) => {
     if (onTaskUpdate && selectedMachine) {
-      if (onTaskUpdate(updatedTask, selectedMachine.id) === false) return false;
+      if ((await onTaskUpdate(updatedTask, selectedMachine.id)) === false) return false;
     }
     setSelectedTask(updatedTask);
     return true;

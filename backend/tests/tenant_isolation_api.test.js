@@ -96,7 +96,7 @@ describeDb("Tenant isolation API (integration)", () => {
   afterAll(async () => {
     if (!prisma) return;
     const where = { companyId: { in: createdCompanyIds } };
-    for (const model of ["auditLog", "authRefreshToken", "authSession", "emailOutbox", "timeEntry", "qRCode", "task", "offer", "customer", "machine", "userRole", "role", "user"]) {
+    for (const model of ["auditLog", "authRefreshToken", "authSession", "emailOutbox", "timeEntry", "qRCode", "taskAssignee", "task", "workOrder", "project", "numberSequence", "offer", "customer", "machine", "userRole", "role", "user"]) {
       await prisma[model].deleteMany({ where });
     }
     await prisma.company.deleteMany({ where: { id: { in: createdCompanyIds } } });
@@ -128,7 +128,9 @@ describeDb("Tenant isolation API (integration)", () => {
     for (const path of [
       `/machines/${B.machine.id}`,
       `/machines/${B.machine.id}/time-entries`,
+      `/tasks/${B.task.id}`,
       `/tasks/${B.task.id}/time-entries`,
+      `/customers/${B.customer.id}`,
       `/qr-codes/${B.qr.id}`,
       `/time-entries/${B.entry.id}`,
     ]) {
