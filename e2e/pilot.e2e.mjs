@@ -28,12 +28,47 @@ const taskTitle = `Kontrol ${stamp}`;
 const partName = `Filter ${stamp}`;
 const partNumber = `PN-${stamp}`;
 
+const EXPECTED_STEPS = 13;
 let passed = 0;
 const step = async (name, fn) => {
   await fn();
   passed += 1;
   console.log(`ok - ${name}`);
 };
+
+const localDay = (date = new Date()) => {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+};
+
+const addLocalDays = (isoDay, days) => {
+  const [year, month, day] = isoDay.split('-').map(Number);
+  return localDay(new Date(year, month - 1, day + days));
+};
+
+const listedRateRow = (page, kindLabel, subject) =>
+  page.locator('div.rounded-md.border.p-3').filter({
+    has: page.locator('div.font-medium', { hasText: `${kindLabel} ·` }),
+  }).filter({ hasText: subject });
+
+const visibleToastText = async (page, title) => {
+  const toast = page.getByText(title, { exact: true });
+  if (!(await toast.count())) return '';
+  const root = page.locator('[role="status"], li, div').filter({ has: toast }).last();
+  if (await root.count()) return (await root.innerText()).replace(/\s+/g, ' ').trim();
+  return (await toast.first().innerText()).trim();
+};
+
+const parsePeriodOption = (text) => {
+  const match = String(text).trim().match(
+    /^(\d{4}-\d{2}-\d{2})\s+[–-]\s+(\d{4}-\d{2}-\d{2})\s+\((Åben|Lukket)\)$/,
+  );
+  if (!match) return null;
+  return { start: match[1], end: match[2], open: match[3] === 'Åben', label: text.trim() };
+};
+
+const periodsOverlap = (startA, endA, startB, endB) => startA <= endB && endA >= startB;
 
 const browser = await chromium.launch({
   executablePath: env.CHROME_PATH || undefined,
@@ -170,9 +205,15 @@ try {
 
   await step('admin saves cost and sales rates', async () => {
     const page = await login(ADMIN);
+    const ratesLoaded = page.waitForResponse(
+      (response) => response.url().includes('/rates') && response.request().method() === 'GET' && response.ok(),
+    );
     await page.goto(APP + '/settings');
     await page.getByRole('heading', { name: 'Satser' }).waitFor();
-    const costListed = page.locator('div').filter({ hasText: 'Kostpris' }).filter({ hasText: 'Test Technician' });
+    await ratesLoaded;
+    await page.getByText(/Ingen satser endnu|Satserne kunne ikke hentes|Kostpris ·|Salgspris ·/).first().waitFor();
+    assert.equal(await page.getByText('Satserne kunne ikke hentes.').count(), 0, 'rates loaded');
+    const costListed = listedRateRow(page, 'Kostpris', 'Test Technician');
     if (!(await costListed.count())) {
       await chooseOption(page, page.getByRole('combobox', { name: 'Medarbejder' }), 'Test Technician');
       await page.fill('#cost-rate', '250');
@@ -180,12 +221,18 @@ try {
       await page.getByRole('button', { name: 'Gem kostpris' }).click();
       await page.getByText('Kostpris gemt', { exact: true }).waitFor();
     }
-    assert.ok(await costListed.count(), 'cost rate for the technician is listed');
-    await chooseOption(page, page.getByRole('combobox', { name: 'Kunde' }), customerName);
-    await page.fill('#sale-rate', '650');
-    await page.locator('#sale-from').fill('2020-01-01');
-    await page.getByRole('button', { name: 'Gem salgspris' }).click();
-    await page.getByText('Salgspris gemt', { exact: true }).waitFor();
+    await costListed.first().waitFor();
+    assert.equal(await costListed.count(), 1, 'listed cost-rate row for the technician');
+    const saleListed = listedRateRow(page, 'Salgspris', customerName);
+    if (!(await saleListed.count())) {
+      await chooseOption(page, page.getByRole('combobox', { name: 'Kunde' }), customerName);
+      await page.fill('#sale-rate', '650');
+      await page.locator('#sale-from').fill('2020-01-01');
+      await page.getByRole('button', { name: 'Gem salgspris' }).click();
+      await page.getByText('Salgspris gemt', { exact: true }).waitFor();
+    }
+    await saleListed.first().waitFor();
+    assert.equal(await saleListed.count(), 1, 'listed sale-rate row for the customer');
     await page.close();
   });
 
@@ -221,23 +268,91 @@ try {
     const rows = page.getByRole('row').filter({ hasText: machineName });
     await rows.first().waitFor();
     assert.equal(await rows.count(), 2);
-    while (await page.getByTitle('Godkend').count()) {
-      await page.getByTitle('Godkend').first().click();
-      await page.waitForTimeout(400);
+    const approveButtons = page.getByTitle('Godkend');
+    assert.equal(await approveButtons.count(), 2);
+    for (let remaining = 2; remaining > 0; remaining -= 1) {
+      const before = await approveButtons.count();
+      assert.equal(before, remaining);
+      await approveButtons.first().click();
+      const deadline = Date.now() + 8000;
+      let after = before;
+      while (Date.now() < deadline) {
+        after = await approveButtons.count();
+        if (after < before) break;
+        if (await page.getByText('Godkendelse fejlede', { exact: true }).count()) break;
+        await page.waitForTimeout(100);
+      }
+      if (after >= before) {
+        const visible = await visibleToastText(page, 'Godkendelse fejlede')
+          || (await page.getByText('Godkendelse fejlede').count()
+            ? (await page.getByText('Godkendelse fejlede').first().innerText()).trim()
+            : 'Godkend button remained and no approval error was visible');
+        throw new Error(`Approval did not clear Godkend: ${visible}`);
+      }
     }
-    assert.equal(await page.getByTitle('Godkend').count(), 0);
+    assert.equal(await approveButtons.count(), 0);
     assert.ok(await page.getByText('Godkendt').count());
     await page.close();
   });
 
   await step('finance can open payroll export and cannot open invoices', async () => {
     const page = await login(FINANCE);
+    const periodsLoaded = page.waitForResponse(
+      (response) => response.url().includes('/payroll-periods') && response.request().method() === 'GET' && response.ok(),
+    );
     await page.goto(APP + '/lon');
     await page.getByRole('heading', { name: 'Løn', exact: true }).waitFor();
-    const openPeriod = page.locator('option', { hasText: '(Åben)' });
-    if (!(await openPeriod.count())) {
+    await periodsLoaded;
+    const today = localDay();
+    const periodSelect = page.locator('select').filter({ has: page.locator('option', { hasText: /Åben|Lukket/ }) });
+    const readPeriods = async () => {
+      if (!(await periodSelect.count())) return [];
+      const labels = await periodSelect.locator('option').allTextContents();
+      return labels.map(parsePeriodOption).filter(Boolean);
+    };
+    await page.getByRole('button', { name: 'Opret lønperiode' }).waitFor();
+    let periods = await readPeriods();
+    const usableOpen = periods.find((period) => period.open && period.start <= today && period.end >= today);
+    if (usableOpen) {
+      await periodSelect.selectOption({ label: usableOpen.label });
+    } else {
+      let start = `${today.slice(0, 8)}01`;
+      let end = today;
+      const openPeriods = periods.filter((period) => period.open);
+      if (openPeriods.some((period) => periodsOverlap(start, end, period.start, period.end))) {
+        const latestEnd = openPeriods
+          .filter((period) => periodsOverlap(start, end, period.start, period.end))
+          .map((period) => period.end)
+          .sort()
+          .at(-1);
+        start = addLocalDays(latestEnd, 1);
+        assert.ok(start <= end, `no payroll dates remain between ${start} and ${end}`);
+      }
+      const startInput = page.locator('input[type=date]').nth(0);
+      const endInput = page.locator('input[type=date]').nth(1);
+      await startInput.fill(start);
+      await endInput.fill(end);
       await page.getByRole('button', { name: 'Opret lønperiode' }).click();
-      await page.getByText('Lønperiode oprettet', { exact: true }).waitFor();
+      const created = page.getByText('Lønperiode oprettet', { exact: true });
+      const createFailed = page.getByText('Lønperioden blev ikke oprettet', { exact: true });
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        periods = await readPeriods();
+        if (periods.some((period) => period.open && period.start <= today && period.end >= today)) break;
+        if (await created.count()) break;
+        if (await createFailed.count()) break;
+        await page.waitForTimeout(100);
+      }
+      periods = await readPeriods();
+      const openAfterCreate = periods.find((period) => period.open && period.start === start && period.end === end)
+        || periods.find((period) => period.open && period.start <= today && period.end >= today);
+      if (openAfterCreate) {
+        await periodSelect.selectOption({ label: openAfterCreate.label });
+      } else {
+        const visible = await visibleToastText(page, 'Lønperioden blev ikke oprettet')
+          || 'payroll period was not created and no open period covers today';
+        throw new Error(visible);
+      }
     }
     await page.getByRole('heading', { name: 'Godkendte tider' }).waitFor();
     const candidates = page.getByRole('row').filter({ hasText: 'Test Technician' });
@@ -330,6 +445,7 @@ try {
     await finance.close();
   });
 
+  assert.equal(passed, EXPECTED_STEPS, `expected ${EXPECTED_STEPS} passed steps`);
   console.log(`pilot e2e passed: ${passed}`);
 } catch (error) {
   console.error(error);
@@ -340,7 +456,7 @@ try {
 
 if (process.exitCode) {
   console.error(`pilot e2e failed after ${passed} passed steps`);
-} else if (passed < 1) {
-  console.error('pilot e2e ran no steps');
+} else if (passed !== EXPECTED_STEPS) {
+  console.error(`pilot e2e passed ${passed} of ${EXPECTED_STEPS} steps`);
   process.exitCode = 1;
 }

@@ -234,6 +234,7 @@ const createPeriod = async (auth, body, req) => {
       where: {
         companyId: auth.companyId,
         deletedAt: null,
+        status: "open",
         periodStart: { lte: new Date(`${body.periodEnd}T00:00:00.000Z`) },
         periodEnd: { gte: new Date(`${body.periodStart}T00:00:00.000Z`) },
       },
