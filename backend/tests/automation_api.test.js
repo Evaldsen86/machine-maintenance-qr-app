@@ -30,7 +30,26 @@ describeDb("Jobs and automation (integration)", () => {
       await prisma.userRole.create({ data: { companyId, userId: u.id, roleId: r.id } });
       return { ...u, token: await issueTestAccessToken(u) };
     };
-    return { companyId, admin: await mk("admin"), leader: await mk("leader"), tech: await mk("technician") };
+    const created = { companyId, admin: await mk("admin"), leader: await mk("leader"), tech: await mk("technician") };
+    await prisma.rateCard.create({
+      data: {
+        companyId,
+        kind: "cost",
+        userId: created.tech.id,
+        hourlyRate: 200,
+        validFrom: new Date("2020-01-01T00:00:00.000Z"),
+      },
+    });
+    await prisma.rateCard.create({
+      data: {
+        companyId,
+        kind: "cost",
+        userId: created.leader.id,
+        hourlyRate: 200,
+        validFrom: new Date("2020-01-01T00:00:00.000Z"),
+      },
+    });
+    return created;
   };
   const timer = (t, h = 11, extra = {}) => prisma.timeEntry.create({ data: { companyId: t.companyId, userId: t.tech.id, startTime: ago(h), status: "active", approvalStatus: extra.endTime ? "draft" : "running", ...extra } });
   const submitted = (t, h = 50, extra = {}) =>
@@ -84,7 +103,7 @@ describeDb("Jobs and automation (integration)", () => {
       await prisma[m].deleteMany({ where });
     }
     await prisma.workerHeartbeat.deleteMany({});
-    for (const m of ["auditLog", "authRefreshToken", "authSession", "emailOutbox", "companyNotificationSetting", "timeEntry", "userRole", "role", "user"]) await prisma[m].deleteMany({ where });
+    for (const m of ["auditLog", "authRefreshToken", "authSession", "emailOutbox", "companyNotificationSetting", "timeEntry", "rateCard", "userRole", "role", "user"]) await prisma[m].deleteMany({ where });
     await prisma.company.deleteMany({ where: { id: { in: companies } } });
     await prisma.$disconnect();
   });

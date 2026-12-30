@@ -17,6 +17,8 @@ const {
   fieldsFromLegacyStatus,
   computeLegacyStatus,
 } = require("../utils/timeEntryStatus");
+const { snapshotRatesForApproval } = require("./rateService");
+const { capabilitiesFor } = require("../utils/accessControl");
 
 const tenantWhere = (companyId, extra = {}) => ({
   companyId,
@@ -99,6 +101,25 @@ const resolveMachineFromTask = async (companyId, taskId, machineId) => {
   return task.machineId;
 };
 
+const resolveTaskBillingLinks = async (companyId, taskId) => {
+  if (!taskId) return { workOrderId: null, customerId: null };
+  const task = await prisma.task.findFirst({
+    where: tenantWhere(companyId, { id: taskId }),
+    select: { workOrderId: true, workOrder: { select: { customerId: true } } },
+  });
+  if (!task) throw new ApiError(404, "Task not found");
+  return {
+    workOrderId: task.workOrderId || null,
+    customerId: task.workOrder?.customerId || null,
+  };
+};
+
+const moneyNumber = (value) => {
+  if (value == null || value === "") return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount : null;
+};
+
 const auditCtx = (req) => ({
   ipAddress: req.ip,
   userAgent: req.get("user-agent"),
@@ -139,21 +160,28 @@ const replaceTimeEntryParts = async (tx, companyId, timeEntryId, parts) => {
   }
 };
 
-const enrichSerializedEntry = (entry) => {
+const enrichSerializedEntry = (entry, auth) => {
   const serialized = serializeTimeEntry(entry);
   if (!serialized) return serialized;
   const machineName = entry.machine?.name || null;
   const parts = entry.parts?.map(serializePartRow) || [];
-  return {
+  const result = {
     ...serialized,
     machineName,
     parts,
     userName: entry.user?.fullName || null,
     archivedBy: entry.archivedBy?.fullName || null,
+    hourlyRateCustomer: moneyNumber(serialized.hourlyRateCustomer),
   };
+  if (auth && capabilitiesFor(auth).readCostRates) {
+    result.hourlyRateInternal = moneyNumber(serialized.hourlyRateInternal);
+  } else {
+    delete result.hourlyRateInternal;
+  }
+  return result;
 };
 
-const enrichSerializedEntries = (entries) => (entries || []).map(enrichSerializedEntry);
+const enrichSerializedEntries = (entries, auth) => (entries || []).map((entry) => enrichSerializedEntry(entry, auth));
 
 const isUniqueConflict = (err) => err && err.code === "P2002";
 
@@ -185,6 +213,8 @@ const startTimer = async (auth, body, req) => {
   }
 
   const machineId = await resolveMachineFromTask(auth.companyId, body.taskId, body.machineId);
+  const taskLinks = await resolveTaskBillingLinks(auth.companyId, body.taskId);
+  const customerId = body.customerId || taskLinks.customerId || null;
 
   if (body.machineId) {
     const machine = await prisma.machine.findFirst({
@@ -194,9 +224,9 @@ const startTimer = async (auth, body, req) => {
     if (!machine) throw new ApiError(404, "Machine not found");
   }
 
-  if (body.customerId) {
+  if (customerId) {
     const customer = await prisma.customer.findFirst({
-      where: tenantWhere(auth.companyId, { id: body.customerId }),
+      where: tenantWhere(auth.companyId, { id: customerId }),
       select: { id: true },
     });
     if (!customer) throw new ApiError(404, "Customer not found");
@@ -218,7 +248,8 @@ const startTimer = async (auth, body, req) => {
           userId: auth.userId,
           machineId,
           taskId: body.taskId || null,
-          customerId: body.customerId || null,
+          customerId,
+          workOrderId: taskLinks.workOrderId,
           offerId: body.offerId || null,
           equipmentType: body.equipmentType || null,
           description: body.description || "",
@@ -248,7 +279,7 @@ const startTimer = async (auth, body, req) => {
       return created;
     });
 
-    return enrichSerializedEntry(entry);
+    return enrichSerializedEntry(entry, auth);
   } catch (err) {
     if (isUniqueConflict(err)) {
       const raced = await findRunningTimer(auth.companyId, auth.userId);
@@ -264,7 +295,7 @@ const getActiveTimer = async (auth) => {
     where: tenantWhere(auth.companyId, { userId: auth.userId, ...RUNNING_WHERE }),
     include: ENTRY_INCLUDE,
   });
-  if (running) return enrichSerializedEntry(running);
+  if (running) return enrichSerializedEntry(running, auth);
 
   // A stopped timer still uses legacy status "active" until it is submitted.
   const stopped = await prisma.timeEntry.findFirst({
@@ -277,7 +308,7 @@ const getActiveTimer = async (auth) => {
     orderBy: { startTime: "desc" },
     include: ENTRY_INCLUDE,
   });
-  return enrichSerializedEntry(stopped);
+  return enrichSerializedEntry(stopped, auth);
 };
 
 const stopTimer = async (auth, id, body, req) => {
@@ -336,7 +367,7 @@ const stopTimer = async (auth, id, body, req) => {
     return row;
   });
 
-  return enrichSerializedEntry(updated);
+  return enrichSerializedEntry(updated, auth);
 };
 
 const submitTimeEntry = async (auth, id, req) => {
@@ -418,7 +449,7 @@ const submitTimeEntry = async (auth, id, req) => {
     await notifyTimeEntrySubmitted(updated, auth, req);
   }
 
-  return enrichSerializedEntry(updated);
+  return enrichSerializedEntry(updated, auth);
 };
 
 const approveTimeEntry = async (auth, id, body, req) => {
@@ -434,6 +465,7 @@ const approveTimeEntry = async (auth, id, body, req) => {
   const finance = approvedFinance(entry.billableMinutes);
 
   const updated = await prisma.$transaction(async (tx) => {
+    const snapshot = await snapshotRatesForApproval(tx, entry);
     const row = await conditionalUpdate(tx, {
       id,
       companyId: auth.companyId,
@@ -446,8 +478,10 @@ const approveTimeEntry = async (auth, id, body, req) => {
         approvedByUserId: auth.userId,
         approvedAt: new Date(),
         leaderNotes: body.leaderNotes ?? entry.leaderNotes,
-        hourlyRateInternal: entry.hourlyRateInternal ?? 0,
-        hourlyRateCustomer: entry.hourlyRateCustomer ?? null,
+        hourlyRateInternal: snapshot.hourlyRateInternal,
+        hourlyRateCustomer: snapshot.hourlyRateCustomer,
+        ...(snapshot.workOrderId && !entry.workOrderId ? { workOrderId: snapshot.workOrderId } : {}),
+        ...(snapshot.customerId && !entry.customerId ? { customerId: snapshot.customerId } : {}),
       },
     });
 
@@ -469,7 +503,7 @@ const approveTimeEntry = async (auth, id, body, req) => {
     return row;
   });
 
-  return enrichSerializedEntry(updated);
+  return enrichSerializedEntry(updated, auth);
 };
 
 const rejectTimeEntry = async (auth, id, body, req) => {
@@ -516,7 +550,7 @@ const rejectTimeEntry = async (auth, id, body, req) => {
     return row;
   });
 
-  return enrichSerializedEntry(updated);
+  return enrichSerializedEntry(updated, auth);
 };
 
 const requestCorrection = async (auth, id, body, req) => {
@@ -560,7 +594,7 @@ const requestCorrection = async (auth, id, body, req) => {
     return row;
   });
 
-  return enrichSerializedEntry(updated);
+  return enrichSerializedEntry(updated, auth);
 };
 
 const patchTimeEntry = async (auth, id, body, req) => {
@@ -583,7 +617,12 @@ const patchTimeEntry = async (auth, id, body, req) => {
   } else if (body.machineId !== undefined) {
     data.machineId = body.machineId;
   }
-  if (body.taskId !== undefined) data.taskId = body.taskId;
+  if (body.taskId !== undefined) {
+    data.taskId = body.taskId;
+    const taskLinks = await resolveTaskBillingLinks(auth.companyId, body.taskId);
+    data.workOrderId = taskLinks.workOrderId;
+    data.customerId = taskLinks.customerId;
+  }
 
   if (body.startTime) data.startTime = new Date(body.startTime);
   if (body.endTime) data.endTime = new Date(body.endTime);
@@ -637,7 +676,7 @@ const patchTimeEntry = async (auth, id, body, req) => {
     return row;
   });
 
-  return enrichSerializedEntry(updated);
+  return enrichSerializedEntry(updated, auth);
 };
 
 const adminOverride = async (auth, id, body, req) => {
@@ -723,7 +762,7 @@ const adminOverride = async (auth, id, body, req) => {
     return row;
   });
 
-  return enrichSerializedEntry(updated);
+  return enrichSerializedEntry(updated, auth);
 };
 
 const getApprovalQueue = async (auth) => {
@@ -733,13 +772,13 @@ const getApprovalQueue = async (auth) => {
     orderBy: { submittedAt: "asc" },
     include: ENTRY_INCLUDE,
   });
-  return enrichSerializedEntries(rows);
+  return enrichSerializedEntries(rows, auth);
 };
 
 const getTimeEntry = async (auth, id) => {
   const entry = await loadEntry(auth.companyId, id);
   assertOwnOrLeader(auth, entry);
-  return enrichSerializedEntry(entry);
+  return enrichSerializedEntry(entry, auth);
 };
 
 const historyWhere = (auth, extra, includeArchived) => {
@@ -764,7 +803,7 @@ const listHistoryForMachine = async (auth, machineId, { includeArchived = false 
     orderBy: { startTime: "desc" },
     include: ENTRY_INCLUDE,
   });
-  return enrichSerializedEntries(rows);
+  return enrichSerializedEntries(rows, auth);
 };
 
 const listHistoryForTask = async (auth, taskId, { includeArchived = false }) => {
@@ -779,7 +818,7 @@ const listHistoryForTask = async (auth, taskId, { includeArchived = false }) => 
     orderBy: { startTime: "desc" },
     include: ENTRY_INCLUDE,
   });
-  return enrichSerializedEntries(rows);
+  return enrichSerializedEntries(rows, auth);
 };
 
 const statusFilterWhere = (status) => {
@@ -844,7 +883,7 @@ const listTimeEntries = async (auth, query) => {
     orderBy: { startTime: "desc" },
     include: ENTRY_INCLUDE,
   });
-  return enrichSerializedEntries(rows);
+  return enrichSerializedEntries(rows, auth);
 };
 
 const createManualTimeEntry = async (auth, body, req) => {
@@ -863,9 +902,12 @@ const createManualTimeEntry = async (auth, body, req) => {
     if (!machine) throw new ApiError(404, "Machine not found");
   }
 
-  if (body.customerId) {
+  const taskLinks = await resolveTaskBillingLinks(auth.companyId, body.taskId);
+  const customerId = body.customerId || taskLinks.customerId || null;
+
+  if (customerId) {
     const customer = await prisma.customer.findFirst({
-      where: tenantWhere(auth.companyId, { id: body.customerId }),
+      where: tenantWhere(auth.companyId, { id: customerId }),
       select: { id: true },
     });
     if (!customer) throw new ApiError(404, "Customer not found");
@@ -898,7 +940,8 @@ const createManualTimeEntry = async (auth, body, req) => {
         userId: auth.userId,
         machineId,
         taskId: body.taskId || null,
-        customerId: body.customerId || null,
+        customerId,
+        workOrderId: taskLinks.workOrderId,
         offerId: body.offerId || null,
         equipmentType: body.equipmentType || null,
         description: body.description || "",
@@ -944,7 +987,7 @@ const createManualTimeEntry = async (auth, body, req) => {
     return submitTimeEntry(auth, entry.id, req);
   }
 
-  return enrichSerializedEntry(entry);
+  return enrichSerializedEntry(entry, auth);
 };
 
 const batchApproveTimeEntries = async (auth, body, req) => {
@@ -1005,7 +1048,7 @@ const archiveTimeEntry = async (auth, id, req) => {
     return row;
   });
 
-  return enrichSerializedEntry(updated);
+  return enrichSerializedEntry(updated, auth);
 };
 
 const unarchiveTimeEntry = async (auth, id, req) => {
@@ -1047,7 +1090,7 @@ const unarchiveTimeEntry = async (auth, id, req) => {
     return row;
   });
 
-  return enrichSerializedEntry(updated);
+  return enrichSerializedEntry(updated, auth);
 };
 
 const deleteTimeEntry = async (auth, id, req) => {

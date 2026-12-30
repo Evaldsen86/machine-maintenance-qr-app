@@ -33,6 +33,9 @@ export interface Capabilities {
   readWorkOrders?: boolean;
   manageWorkOrders?: boolean;
   writeTasks?: boolean;
+  manageRates?: boolean;
+  readCostRates?: boolean;
+  readSalesRates?: boolean;
 }
 
 export interface Location {
@@ -321,6 +324,8 @@ export interface TimeEntry {
   archived?: boolean;
   archivedAt?: string;
   archivedBy?: string;
+  hourlyRateInternal?: number | null;
+  hourlyRateCustomer?: number | null;
 }
 
 export type TimeEntryPeriod = 'week' | 'biweekly' | 'month';

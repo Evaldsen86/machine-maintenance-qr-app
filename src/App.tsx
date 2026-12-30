@@ -92,7 +92,7 @@ const ServerRoutes = () => {
         </RoleRoute>
       } />
       <Route path="/settings" element={
-        <RoleRoute allowed={hasPermission('admin') || Boolean(user?.capabilities?.managePublicQr)}>
+        <RoleRoute allowed={hasPermission('admin') || Boolean(user?.capabilities?.managePublicQr) || Boolean(user?.capabilities?.manageRates)}>
           <ServerSettings />
         </RoleRoute>
       } />

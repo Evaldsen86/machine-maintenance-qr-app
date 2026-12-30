@@ -157,6 +157,11 @@ enum BillingMode {
   non_billable
 }
 
+enum RateKind {
+  cost
+  sale
+}
+
 enum EmailOutboxStatus {
   pending
   processing
@@ -224,6 +229,7 @@ model Company {
   notifications         Notification[]
   authSessions          AuthSession[]
   authRefreshTokens     AuthRefreshToken[]
+  rateCards             RateCard[]
 
   @@index([status])
   @@index([deletedAt])
@@ -266,6 +272,7 @@ model User {
   emailOutbox       EmailOutbox[] @relation("EmailOutboxRecipientUser")
   notifications     Notification[]
   authSessions      AuthSession[]
+  rateCards         RateCard[]     @relation("RateCardEmployee")
 
   @@unique([companyId, email])
   @@unique([companyId, id])
@@ -746,6 +753,7 @@ model Customer {
   offers           Offer[]
   projects         Project[]
   workOrders       WorkOrder[]
+  rateCards        RateCard[]
 
   @@index([companyId, status])
   @@index([companyId, deletedAt])
@@ -826,6 +834,7 @@ model WorkOrder {
   approvedBy          User?       @relation("WorkOrderApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
   tasks               Task[]
   timeEntries         TimeEntry[]
+  rateCards           RateCard[]
 
   @@unique([companyId, number])
   @@index([companyId, customerId])
@@ -834,6 +843,34 @@ model WorkOrder {
   @@index([companyId, status])
   @@index([companyId, deletedAt])
   @@map("work_orders")
+}
+
+model RateCard {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  kind        RateKind
+  userId      String?   @map("user_id") @db.Uuid
+  customerId  String?   @map("customer_id") @db.Uuid
+  workOrderId String?   @map("work_order_id") @db.Uuid
+  hourlyRate  Decimal   @map("hourly_rate") @db.Decimal(12, 2)
+  currency    String    @default("DKK")
+  validFrom   DateTime  @map("valid_from")
+  validTo     DateTime? @map("valid_to")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  company     Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user        User?      @relation("RateCardEmployee", fields: [userId], references: [id], onDelete: Restrict)
+  customer    Customer?  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  workOrder   WorkOrder? @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, kind, userId])
+  @@index([companyId, kind, customerId])
+  @@index([companyId, kind, workOrderId])
+  @@index([companyId, validFrom])
+  @@index([companyId, deletedAt])
+  @@map("rate_cards")
 }
 
 model TimeEntry {
