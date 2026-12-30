@@ -4,6 +4,9 @@ const { prisma } = require("../lib/prisma");
 const { requireSeedPassword } = require("../config/security");
 
 const isProduction = process.env.NODE_ENV === "production";
+if (isProduction && process.env.SEED_RESET_PASSWORDS === "true") {
+  throw new Error("SEED_RESET_PASSWORDS is not allowed in production");
+}
 const resetPasswords = !isProduction && process.env.SEED_RESET_PASSWORDS === "true";
 
 const ADMIN_ROLE_CODE = "admin";
