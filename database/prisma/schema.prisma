@@ -105,6 +105,29 @@ enum TimeEntryStatus {
   archived
 }
 
+enum TimeEntryApprovalStatus {
+  draft
+  running
+  submitted
+  correction_requested
+  approved
+  rejected
+}
+
+enum TimeEntryPayrollStatus {
+  not_eligible
+  eligible
+  exported
+  adjusted
+}
+
+enum TimeEntryBillingStatus {
+  not_billable
+  unbilled
+  partially_billed
+  billed
+}
+
 enum TimeEntrySource {
   timer
   manual
@@ -234,6 +257,7 @@ model User {
   timeEntries       TimeEntry[] @relation("TimeEntryTechnician")
   timeEntriesApproved TimeEntry[] @relation("TimeEntryApprovedBy")
   timeEntriesRejected TimeEntry[] @relation("TimeEntryRejectedBy")
+  timeEntriesArchived TimeEntry[] @relation("TimeEntryArchivedBy")
   payrollExports    PayrollExport[]
   invoicesCreated   Invoice[]   @relation("InvoiceCreatedBy")
   projectsManaged   Project[]   @relation("ProjectManager")
@@ -833,6 +857,12 @@ model TimeEntry {
   technicianNotes      String?          @map("technician_notes")
   leaderNotes          String?          @map("leader_notes")
   status               TimeEntryStatus  @default(draft)
+  approvalStatus       TimeEntryApprovalStatus @default(draft) @map("approval_status")
+  payrollStatus        TimeEntryPayrollStatus @default(not_eligible) @map("payroll_status")
+  billingStatus        TimeEntryBillingStatus @default(not_billable) @map("billing_status")
+  archivedAt           DateTime?        @map("archived_at")
+  archivedByUserId     String?          @map("archived_by_user_id") @db.Uuid
+  migrationHoldReason  String?          @map("migration_hold_reason")
   source               TimeEntrySource  @default(timer)
   equipmentType        String?          @map("equipment_type")
   submittedAt          DateTime?        @map("submitted_at")
@@ -856,6 +886,7 @@ model TimeEntry {
   workOrder            WorkOrder?       @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
   approvedBy           User?            @relation("TimeEntryApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
   rejectedBy           User?            @relation("TimeEntryRejectedBy", fields: [rejectedByUserId], references: [id], onDelete: SetNull)
+  archivedBy           User?            @relation("TimeEntryArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
   payrollExport        PayrollExport?   @relation(fields: [payrollExportId], references: [id], onDelete: SetNull)
   invoice              Invoice?         @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   parts                TimeEntryPart[]
@@ -864,6 +895,11 @@ model TimeEntry {
 
   @@index([companyId, status])
   @@index([companyId, userId, status])
+  @@index([companyId, approvalStatus])
+  @@index([companyId, userId, approvalStatus])
+  @@index([companyId, payrollStatus])
+  @@index([companyId, billingStatus])
+  @@index([companyId, archivedAt])
   @@index([companyId, taskId])
   @@index([companyId, machineId])
   @@index([companyId, workOrderId])

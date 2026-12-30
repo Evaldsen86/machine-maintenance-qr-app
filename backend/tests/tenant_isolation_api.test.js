@@ -60,6 +60,7 @@ describeDb("Tenant isolation API (integration)", () => {
         durationMinutes: 60,
         billableMinutes: 60,
         status: "submitted",
+        approvalStatus: "submitted",
         submittedAt: new Date(),
       },
     });
@@ -79,7 +80,9 @@ describeDb("Tenant isolation API (integration)", () => {
   };
 
   const clearActive = () =>
-    prisma.timeEntry.deleteMany({ where: { companyId: A.company.id, status: "active" } });
+    prisma.timeEntry.deleteMany({
+      where: { companyId: A.company.id, OR: [{ status: "active" }, { approvalStatus: "running" }] },
+    });
 
   beforeAll(async () => {
     ({ app } = require("../src/app"));
@@ -176,9 +179,15 @@ describeDb("Tenant isolation API (integration)", () => {
     ["machineId", "machine"],
     ["taskId", "task"],
   ])("patching a time entry with another company's %s is rejected", async (field, key) => {
-    const res = await api("patch", `/time-entries/${A.entry.id}`, A.token).send({ [field]: B[key].id });
+    // Submitted entries are locked (P1-6), so this isolation check uses a running timer.
+    const started = await api("post", "/time-entries/start", A.token).send({
+      machineId: A.machine.id,
+      taskId: A.task.id,
+    });
+    expect(started.status).toBe(201);
+    const res = await api("patch", `/time-entries/${started.body.data.id}`, A.token).send({ [field]: B[key].id });
     expect(res.status).toBe(404);
-    expect((await prisma.timeEntry.findUnique({ where: { id: A.entry.id } }))[field]).toBe(A[key].id);
+    expect((await prisma.timeEntry.findUnique({ where: { id: started.body.data.id } }))[field]).toBe(A[key].id);
   });
 
   test("same-company references are still accepted", async () => {

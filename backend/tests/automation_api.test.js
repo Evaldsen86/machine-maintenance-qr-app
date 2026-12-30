@@ -32,9 +32,9 @@ describeDb("Jobs and automation (integration)", () => {
     };
     return { companyId, admin: await mk("admin"), leader: await mk("leader"), tech: await mk("technician") };
   };
-  const timer = (t, h = 11, extra = {}) => prisma.timeEntry.create({ data: { companyId: t.companyId, userId: t.tech.id, startTime: ago(h), status: "active", ...extra } });
+  const timer = (t, h = 11, extra = {}) => prisma.timeEntry.create({ data: { companyId: t.companyId, userId: t.tech.id, startTime: ago(h), status: "active", approvalStatus: extra.endTime ? "draft" : "running", ...extra } });
   const submitted = (t, h = 50, extra = {}) =>
-    prisma.timeEntry.create({ data: { companyId: t.companyId, userId: t.tech.id, startTime: ago(h + 2), endTime: ago(h + 1), durationMinutes: 60, status: "submitted", submittedAt: ago(h), ...extra } });
+    prisma.timeEntry.create({ data: { companyId: t.companyId, userId: t.tech.id, startTime: ago(h + 2), endTime: ago(h + 1), durationMinutes: 60, status: extra.status || "submitted", approvalStatus: extra.status === "approved" ? "approved" : "submitted", payrollStatus: extra.status === "approved" ? "eligible" : "not_eligible", submittedAt: ago(h), ...extra } });
   const enable = async (t, ruleType, extra = {}) => {
     const res = await api("post", "/automation/rules", t.admin).send({ ruleType, enabled: true, timezone: "Europe/Copenhagen", ...extra });
     expect(res.status).toBe(201);

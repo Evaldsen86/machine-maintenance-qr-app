@@ -18,11 +18,11 @@ const run = async () => {
 
   await prisma.$transaction(async (tx) => {
     // Retire the previous demo timer so the technician has a single active one.
-    await tx.timeEntry.updateMany({ where: { ...base, status: "active", metadata: { path: ["reminderDemo"], equals: true } }, data: { status: "archived", endTime: new Date() } });
-    if (await tx.timeEntry.count({ where: { ...base, status: "active", deletedAt: null } })) throw new Error("The technician already has an active timer.");
-    await tx.timeEntry.create({ data: { ...base, description: "DEMO glemt timer", startTime: ago(14), status: "active", metadata: { reminderDemo: true } } });
+    await tx.timeEntry.updateMany({ where: { ...base, status: "active", metadata: { path: ["reminderDemo"], equals: true } }, data: { status: "archived", approvalStatus: "draft", archivedAt: new Date(), endTime: new Date() } });
+    if (await tx.timeEntry.count({ where: { ...base, approvalStatus: "running", deletedAt: null } })) throw new Error("The technician already has an active timer.");
+    await tx.timeEntry.create({ data: { ...base, description: "DEMO glemt timer", startTime: ago(14), status: "active", approvalStatus: "running", metadata: { reminderDemo: true } } });
     await tx.timeEntry.create({
-      data: { ...base, description: "DEMO afventer godkendelse", startTime: ago(80), endTime: ago(76), durationMinutes: 240, billableMinutes: 240, status: "submitted", submittedAt: ago(72), metadata: { reminderDemo: true } },
+      data: { ...base, description: "DEMO afventer godkendelse", startTime: ago(80), endTime: ago(76), durationMinutes: 240, billableMinutes: 240, status: "submitted", approvalStatus: "submitted", submittedAt: ago(72), metadata: { reminderDemo: true } },
     });
   });
   console.log("Created a timer running for 14 hours and a time entry waiting 72 hours for approval.");
