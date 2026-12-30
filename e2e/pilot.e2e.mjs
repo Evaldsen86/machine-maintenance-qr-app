@@ -316,11 +316,14 @@ try {
     if (usableOpen) {
       await periodSelect.selectOption({ label: usableOpen.label });
     } else {
+      const coveringClosed = periods.find((period) => !period.open && period.start <= today && period.end >= today);
+      if (coveringClosed) {
+        throw new Error(`closed payroll period ${coveringClosed.label} already covers ${today}`);
+      }
       let start = `${today.slice(0, 8)}01`;
       let end = today;
-      const openPeriods = periods.filter((period) => period.open);
-      if (openPeriods.some((period) => periodsOverlap(start, end, period.start, period.end))) {
-        const latestEnd = openPeriods
+      if (periods.some((period) => periodsOverlap(start, end, period.start, period.end))) {
+        const latestEnd = periods
           .filter((period) => periodsOverlap(start, end, period.start, period.end))
           .map((period) => period.end)
           .sort()
@@ -339,8 +342,8 @@ try {
       while (Date.now() < deadline) {
         periods = await readPeriods();
         if (periods.some((period) => period.open && period.start <= today && period.end >= today)) break;
-        if (await created.count()) break;
         if (await createFailed.count()) break;
+        if (await created.count()) break;
         await page.waitForTimeout(100);
       }
       periods = await readPeriods();
