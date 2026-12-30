@@ -533,9 +533,11 @@ const patchTimeEntry = async (auth, id, body, req) => {
   if (body.startTime) data.startTime = new Date(body.startTime);
   if (body.endTime) data.endTime = new Date(body.endTime);
 
-  if (data.startTime && data.endTime) {
+  const nextStart = data.startTime || entry.startTime;
+  const nextEnd = data.endTime || entry.endTime;
+  if (nextStart && nextEnd && (data.startTime || data.endTime || body.breakMinutes !== undefined)) {
     const breakMinutes = body.breakMinutes ?? entry.breakMinutes ?? 0;
-    const durationMinutes = computeDuration(data.startTime, data.endTime, breakMinutes);
+    const durationMinutes = computeDuration(nextStart, nextEnd, breakMinutes);
     data.durationMinutes = durationMinutes;
     const split = splitBillable(durationMinutes, body.billableMinutes ?? entry.billableMinutes ?? durationMinutes);
     data.billableMinutes = split.billableMinutes;
@@ -544,6 +546,12 @@ const patchTimeEntry = async (auth, id, body, req) => {
     const split = splitBillable(entry.durationMinutes, body.billableMinutes);
     data.billableMinutes = split.billableMinutes;
     data.nonBillableMinutes = split.nonBillableMinutes;
+  }
+
+  // Ending a running timer through PATCH must leave the running state, same as stop.
+  if (entry.approvalStatus === "running" && nextEnd) {
+    data.approvalStatus = "draft";
+    data.status = "active";
   }
 
   const updated = await prisma.$transaction(async (tx) => {

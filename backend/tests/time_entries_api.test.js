@@ -303,6 +303,75 @@ describe("Time entries API (integration)", () => {
     expect(invoiced.body.data.status).toBe("invoiced");
   });
 
+  test("PATCH end time on a running timer moves it to draft and frees the slot", async () => {
+    const startRes = await request(app)
+      .post("/api/v1/time-entries/start")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, description: "Patch end time" });
+    expect(startRes.status).toBe(201);
+    const id = startRes.body.data.id;
+    const startTime = startRes.body.data.startTime;
+    const endTime = new Date(new Date(startTime).getTime() + 60 * 60 * 1000).toISOString();
+
+    const patchRes = await request(app)
+      .patch(`/api/v1/time-entries/${id}`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ startTime, endTime, description: "Ended by edit" });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.data.approvalStatus).toBe("draft");
+    expect(patchRes.body.data.status).toBe("active");
+    expect(patchRes.body.data.endTime).toBeTruthy();
+    expect(patchRes.body.data.durationMinutes).toBeGreaterThan(0);
+
+    const next = await request(app)
+      .post("/api/v1/time-entries/start")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId });
+    expect(next.status).toBe(201);
+
+    const submitRes = await request(app)
+      .post(`/api/v1/time-entries/${id}/submit`)
+      .set("Authorization", `Bearer ${techToken}`);
+    expect(submitRes.status).toBe(200);
+    expect(submitRes.body.data.approvalStatus).toBe("submitted");
+
+    await request(app)
+      .post(`/api/v1/time-entries/${next.body.data.id}/stop`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ endTime: futureEndTime() });
+    await request(app).post(`/api/v1/time-entries/${next.body.data.id}/submit`).set("Authorization", `Bearer ${techToken}`);
+  });
+
+  test("A description-only PATCH leaves a running timer running", async () => {
+    const startRes = await request(app)
+      .post("/api/v1/time-entries/start")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, description: "Still running" });
+    expect(startRes.status).toBe(201);
+    const id = startRes.body.data.id;
+
+    const patchRes = await request(app)
+      .patch(`/api/v1/time-entries/${id}`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ description: "Still running, notes only" });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.data.approvalStatus).toBe("running");
+    expect(patchRes.body.data.endTime).toBeFalsy();
+
+    const activeRes = await request(app)
+      .get("/api/v1/time-entries/active")
+      .set("Authorization", `Bearer ${techToken}`);
+    expect(activeRes.status).toBe(200);
+    expect(activeRes.body.data.id).toBe(id);
+    expect(activeRes.body.data.approvalStatus).toBe("running");
+
+    await request(app)
+      .post(`/api/v1/time-entries/${id}/stop`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ endTime: futureEndTime() });
+    await request(app).post(`/api/v1/time-entries/${id}/submit`).set("Authorization", `Bearer ${techToken}`);
+  });
+
   test("A stop that rounds to 0 minutes cannot be submitted", async () => {
     const startRes = await request(app)
       .post("/api/v1/time-entries/start")
