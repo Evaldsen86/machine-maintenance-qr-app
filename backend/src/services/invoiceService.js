@@ -294,16 +294,56 @@ const workOrderBillable = async (tx, companyId, workOrderId) => {
   return workOrder.billingMode !== "non_billable";
 };
 
-const hasActiveAllocation = async (tx, billableItemId) => {
-  const allocation = await tx.billingAllocation.findFirst({
+const draftOnlyAllocations = async (tx, billableItemId) => {
+  const allocations = await tx.billingAllocation.findMany({
     where: { billableItemId, releasedAt: null },
-    select: { id: true },
+    include: { invoiceLine: { include: { invoice: { select: { id: true, status: true, kind: true } } } } },
   });
-  return Boolean(allocation);
+  if (!allocations.length) return { allocations, draftOnly: true };
+  const draftOnly = allocations.every(
+    (row) => isDraftStatus(row.invoiceLine?.invoice?.status) && row.invoiceLine?.invoice?.kind !== "credit_note"
+  );
+  return { allocations, draftOnly };
+};
+
+const refreshDraftLinesForItem = async (tx, item) => {
+  const allocations = await tx.billingAllocation.findMany({
+    where: { billableItemId: item.id, releasedAt: null },
+    include: { invoiceLine: { include: { invoice: { select: { id: true, status: true, kind: true } } } } },
+  });
+  const invoiceIds = new Set();
+  for (const allocation of allocations) {
+    if (!isDraftStatus(allocation.invoiceLine?.invoice?.status) || allocation.invoiceLine?.invoice?.kind === "credit_note") {
+      continue;
+    }
+    await tx.invoiceLine.update({
+      where: { id: allocation.invoiceLineId },
+      data: {
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        lineTotal: item.amount,
+        description: item.description,
+      },
+    });
+    await tx.billingAllocation.update({
+      where: { id: allocation.id },
+      data: { quantity: item.quantity, amount: item.amount },
+    });
+    invoiceIds.add(allocation.invoiceLine.invoice.id);
+  }
+  for (const invoiceId of invoiceIds) {
+    const lines = await tx.invoiceLine.findMany({ where: { invoiceId } });
+    const subtotal = money(lines.reduce((sum, line) => sum + Number(line.lineTotal || 0), 0));
+    await tx.invoice.update({
+      where: { id: invoiceId },
+      data: { subtotalAmount: subtotal, taxAmount: 0, totalAmount: subtotal },
+    });
+  }
 };
 
 const refreshUnallocatedItem = async (tx, existing, data) => {
-  if (await hasActiveAllocation(tx, existing.id)) return existing;
+  const allocationState = await draftOnlyAllocations(tx, existing.id);
+  if (!allocationState.draftOnly) return existing;
   const changed =
     qty(existing.quantity) !== qty(data.quantity) ||
     money(existing.unitPrice) !== money(data.unitPrice) ||
@@ -311,7 +351,7 @@ const refreshUnallocatedItem = async (tx, existing, data) => {
     String(existing.description || "") !== String(data.description || "") ||
     (existing.unitCost == null ? null : money(existing.unitCost)) !== (data.unitCost == null ? null : money(data.unitCost));
   if (!changed) return existing;
-  return tx.billableItem.update({
+  const updated = await tx.billableItem.update({
     where: { id: existing.id },
     data: {
       quantity: data.quantity,
@@ -321,6 +361,21 @@ const refreshUnallocatedItem = async (tx, existing, data) => {
       description: data.description,
       customerId: data.customerId || existing.customerId,
     },
+  });
+  if (allocationState.allocations.length) await refreshDraftLinesForItem(tx, updated);
+  return updated;
+};
+
+const voidUnallocatedTimeItem = async (tx, companyId, timeEntryId) => {
+  const existing = await tx.billableItem.findFirst({
+    where: { companyId, timeEntryId, voidedAt: null },
+  });
+  if (!existing) return;
+  const allocationState = await draftOnlyAllocations(tx, existing.id);
+  if (allocationState.allocations.length) return;
+  await tx.billableItem.update({
+    where: { id: existing.id },
+    data: { voidedAt: new Date() },
   });
 };
 
@@ -442,6 +497,8 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
         approvedAt: entry.approvedAt,
         description: entry.description || "Tidsregistrering",
       });
+    } else if (!timeSourceClosed(entry)) {
+      await voidUnallocatedTimeItem(client, companyId, entry.id);
     }
 
     const inventoryGroups = new Map();
@@ -639,6 +696,7 @@ const invoicesForItem = async (companyId, itemId, client = prisma) => {
 
 const listInvoices = async (auth) => {
   requireRead(auth);
+  await syncCompanyBillableItems(auth.companyId);
   const rows = await prisma.invoice.findMany({
     where: tenantWhere(auth.companyId),
     include: INVOICE_INCLUDE,
@@ -649,6 +707,7 @@ const listInvoices = async (auth) => {
 
 const getInvoice = async (auth, id) => {
   requireRead(auth);
+  await syncCompanyBillableItems(auth.companyId);
   return serializeInvoice(await loadInvoice(auth.companyId, id), auth);
 };
 
@@ -670,6 +729,7 @@ const listUninvoiced = async (auth) => {
   for (const item of items) {
     if (remainingQuantity(item) <= 0) continue;
     if (item.timeEntryId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) continue;
+    if (item.timeEntryId && Number(item.timeEntry?.billableMinutes || 0) <= 0) continue;
     if (await sourceUnavailable(prisma, auth.companyId, item)) continue;
     const invoices = await invoicesForItem(auth.companyId, item.id);
     open.push(serializeItem(item, auth, { invoices }));
@@ -765,6 +825,12 @@ const createDraft = async (auth, body, req) => {
       }
       if (item.timeEntryId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) {
         throw new ApiError(409, "Source is already billed or reserved on a draft");
+      }
+      if (item.timeEntryId && Number(item.timeEntry?.billableMinutes || 0) <= 0) {
+        throw new ApiError(409, "Source is no longer available for invoicing");
+      }
+      if (item.timeEntryId && qty(item.quantity) !== qty(item.timeEntry.billableMinutes)) {
+        throw new ApiError(409, "Billable minutes changed; review the source before drafting");
       }
       if (await sourceUnavailable(tx, auth.companyId, item)) {
         throw new ApiError(409, "Source is no longer available for invoicing");
@@ -959,8 +1025,19 @@ const removeDraftLine = async (auth, id, lineId, req) => {
   return serializeInvoice(await loadInvoice(auth.companyId, id), auth);
 };
 
+const timeLineIsCurrent = (line, item) => {
+  if (!item?.timeEntryId) return true;
+  const minutes = Number(item.timeEntry?.billableMinutes || 0);
+  if (minutes <= 0) return false;
+  if (qty(line.quantity) !== qty(minutes)) return false;
+  if (qty(item.quantity) !== qty(minutes)) return false;
+  const rate = item.timeEntry?.hourlyRateCustomer ?? item.unitPrice;
+  return money(line.lineTotal) === timeAmount(minutes, rate);
+};
+
 const finalizeInvoice = async (auth, id, req) => {
   requireManage(auth);
+  await syncCompanyBillableItems(auth.companyId);
   const finalizedId = await prisma.$transaction(async (tx) => {
     const invoice = await tx.invoice.findFirst({
       where: tenantWhere(auth.companyId, { id }),
@@ -984,6 +1061,9 @@ const finalizeInvoice = async (auth, id, req) => {
           });
           if (!item || (await sourceUnavailable(tx, auth.companyId, item))) {
             throw new ApiError(409, "Source is no longer available for invoicing");
+          }
+          if (!timeLineIsCurrent(line, item)) {
+            throw new ApiError(409, "Billable minutes changed; review the draft before finalizing");
           }
         }
       }

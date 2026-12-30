@@ -4,7 +4,7 @@ import { isApiConfigured } from '@/lib/apiClient';
 import { api } from '@/lib/publicQr';
 import { useAuth } from '@/hooks/useAuth';
 import { displayInvoiceLine } from '@/utils/invoiceLineDisplay';
-import { matchUninvoicedSources } from '@/utils/invoiceSourceMatch';
+import { selectInvoiceSources } from '@/utils/invoiceSourceMatch';
 
 const STORAGE_KEY = 'invoices';
 
@@ -137,10 +137,15 @@ export const useInvoices = () => {
             movementSourceId?: string | null;
           };
         }>>('/billing/uninvoiced');
-        const matched = matchUninvoicedSources(uninvoiced, invoice.items || [], [invoice.offerId, invoice.taskId]);
-        if (!matched.length) {
+        const items = invoice.items || [];
+        const offerOnly = Boolean(invoice.offerId) && items.every((item) => !item.timeEntryId && !item.partId && !item.billableItemId);
+        const selection = selectInvoiceSources(uninvoiced, items, {
+          offerId: offerOnly ? invoice.offerId : undefined,
+        });
+        if (!selection.complete || !selection.matched.length) {
           throw new Error('Fakturaen skal oprettes fra en godkendt fakturerbar kilde.');
         }
+        const matched = selection.matched;
         const matchedSales = matched.filter((row) => row.saleLineId || row.source?.saleLineId);
         const matchedItems = matched.filter((row) => !row.saleLineId && !row.source?.saleLineId);
         created = await api<ApiInvoice>('/invoices/drafts', 'POST', {

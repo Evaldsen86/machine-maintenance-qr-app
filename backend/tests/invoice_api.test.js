@@ -765,4 +765,72 @@ describeDb("Invoice API (integration)", () => {
     const listedAgain = await api("get", "/billing/uninvoiced", A.admin.jwt);
     expect(listedAgain.body.data.find((row) => row.saleLineId === saleLine.id || row.source?.saleLineId === saleLine.id)).toBeFalsy();
   });
+
+  test("zero billable minutes removes an unallocated time item from invoicing", async () => {
+    const entry = await approvedEntry(A, {
+      description: "Fiktiv tid der bliver ikke-fakturerbar",
+      durationMinutes: 90,
+      billableMinutes: 90,
+    });
+    const item = await uninvoicedFor(A.admin.jwt, entry.id);
+    expect(item).toBeTruthy();
+
+    const changed = await api("patch", `/time-entries/${entry.id}/admin`, A.admin.jwt).send({
+      reason: "Fiktiv nulstilling af fakturerbare minutter",
+      billableMinutes: 0,
+    });
+    expect(changed.status).toBe(200);
+
+    const after = await uninvoicedFor(A.admin.jwt, entry.id);
+    expect(after).toBeFalsy();
+    const refused = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+  });
+
+  test("a draft does not finalize stale billable minutes", async () => {
+    const entry = await approvedEntry(A, {
+      description: "Fiktiv tid med kladde før minutændring",
+      durationMinutes: 90,
+      billableMinutes: 90,
+    });
+    const item = await uninvoicedFor(A.admin.jwt, entry.id);
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    expect(draft.status).toBe(201);
+    expect(Number(draft.body.data.items[0].quantity)).toBe(90);
+
+    const changed = await api("patch", `/time-entries/${entry.id}/admin`, A.admin.jwt).send({
+      reason: "Fiktiv minutændring efter kladde",
+      billableMinutes: 60,
+    });
+    expect(changed.status).toBe(200);
+
+    const refreshed = await api("get", `/invoices/${draft.body.data.id}`, A.admin.jwt);
+    expect(refreshed.status).toBe(200);
+    expect(Number(refreshed.body.data.items[0].quantity)).toBe(60);
+    expect(Number(refreshed.body.data.items[0].lineTotal)).toBe(800);
+
+    const finalized = await api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalized.status).toBe(200);
+    expect(Number(finalized.body.data.items[0].quantity)).toBe(60);
+    expect(Number(finalized.body.data.items[0].lineTotal)).toBe(800);
+
+    const zeroEntry = await approvedEntry(A, {
+      description: "Fiktiv tid nulstillet efter kladde",
+      durationMinutes: 45,
+      billableMinutes: 45,
+    });
+    const zeroItem = await uninvoicedFor(A.admin.jwt, zeroEntry.id);
+    const zeroDraft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [zeroItem.id] });
+    expect(zeroDraft.status).toBe(201);
+    const zeroed = await api("patch", `/time-entries/${zeroEntry.id}/admin`, A.admin.jwt).send({
+      reason: "Fiktiv nulstilling efter kladde",
+      billableMinutes: 0,
+    });
+    expect(zeroed.status).toBe(200);
+    const refusedFinalize = await api("post", `/invoices/${zeroDraft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(refusedFinalize.status).toBe(409);
+    const stillDraft = await api("get", `/invoices/${zeroDraft.body.data.id}`, A.admin.jwt);
+    expect(stillDraft.body.data.status).toBe("draft");
+    expect(stillDraft.body.data.invoiceNumber).toBeFalsy();
+  });
 });

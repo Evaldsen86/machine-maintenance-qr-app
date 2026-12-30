@@ -474,7 +474,6 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     const saved = await addInvoice({
       ...invoice,
       taskId: task.id,
-      offerId: task.offerId,
       machineId: machine.id,
     });
     const updatedTask: Task = {
