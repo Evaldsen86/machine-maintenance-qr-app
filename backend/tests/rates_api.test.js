@@ -286,6 +286,101 @@ describeDb("Rates API (integration)", () => {
     expect(Number(financeView.body.data.hourlyRateInternal)).toBe(275);
   });
 
+  test("changing a draft task refreshes billing links before approval snapshots the sales rate", async () => {
+    const customerB = await prisma.customer.create({
+      data: { companyId: A.company.id, name: "Fiktiv kunde B" },
+    });
+    const workOrderB = await prisma.workOrder.create({
+      data: {
+        companyId: A.company.id,
+        number: `WO-B-${crypto.randomUUID().slice(0, 8)}`,
+        title: "Fiktiv ordre B",
+        customerId: customerB.id,
+        machineId: A.machine.id,
+        responsibleUserId: A.leader.id,
+        billingMode: "time_and_material",
+      },
+    });
+    const taskB = await prisma.task.create({
+      data: {
+        companyId: A.company.id,
+        machineId: A.machine.id,
+        workOrderId: workOrderB.id,
+        title: "Fiktiv opgave B",
+        status: "in_progress",
+      },
+    });
+
+    const rateB = await api("post", "/rates", A.admin.jwt).send({
+      kind: "sale",
+      workOrderId: workOrderB.id,
+      hourlyRate: 910,
+      validFrom: "2026-01-01T00:00:00.000Z",
+    });
+    expect(rateB.status).toBe(201);
+
+    const draft = await prisma.timeEntry.create({
+      data: {
+        companyId: A.company.id,
+        userId: A.tech.id,
+        machineId: A.machine.id,
+        taskId: A.task.id,
+        customerId: A.customer.id,
+        workOrderId: A.workOrder.id,
+        startTime: new Date("2026-06-17T08:00:00.000Z"),
+        endTime: new Date("2026-06-17T09:00:00.000Z"),
+        durationMinutes: 60,
+        billableMinutes: 60,
+        status: "active",
+        approvalStatus: "draft",
+        description: "Skift opgave",
+      },
+    });
+
+    const patched = await api("patch", `/time-entries/${draft.id}`, A.tech.jwt).send({ taskId: taskB.id });
+    expect(patched.status).toBe(200);
+    expect(patched.body.data.taskId).toBe(taskB.id);
+    expect(patched.body.data.workOrderId).toBe(workOrderB.id);
+    expect(patched.body.data.customerId).toBe(customerB.id);
+
+    const submitted = await api("post", `/time-entries/${draft.id}/submit`, A.tech.jwt).send({});
+    expect(submitted.status).toBe(200);
+
+    const approve = await api("post", `/time-entries/${draft.id}/approve`, A.leader.jwt).send({});
+    expect(approve.status).toBe(200);
+    expect(Number(approve.body.data.hourlyRateCustomer)).toBe(910);
+
+    const stored = await prisma.timeEntry.findUnique({ where: { id: draft.id } });
+    expect(stored.workOrderId).toBe(workOrderB.id);
+    expect(stored.customerId).toBe(customerB.id);
+    expect(Number(stored.hourlyRateCustomer)).toBe(910);
+  });
+
+  test("concurrent rate creates for the same subject cannot both commit", async () => {
+    const payload = {
+      kind: "cost",
+      userId: A.otherTech.id,
+      hourlyRate: 255,
+      validFrom: "2026-03-01T00:00:00.000Z",
+    };
+    const [first, second] = await Promise.all([
+      api("post", "/rates", A.admin.jwt).send(payload),
+      api("post", "/rates", A.finance.jwt).send({ ...payload, hourlyRate: 265 }),
+    ]);
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([201, 409]);
+
+    const stored = await prisma.rateCard.findMany({
+      where: {
+        companyId: A.company.id,
+        userId: A.otherTech.id,
+        deletedAt: null,
+        validFrom: new Date("2026-03-01T00:00:00.000Z"),
+      },
+    });
+    expect(stored).toHaveLength(1);
+  });
+
   test("draft entries cannot be approved even when rates exist", async () => {
     const draft = await prisma.timeEntry.create({
       data: {

@@ -115,13 +115,18 @@ const resolveEntryBillingContext = async (tx, entry) => {
   let workOrderId = entry.workOrderId || null;
   let customerId = entry.customerId || null;
 
-  if (entry.taskId && (!workOrderId || !customerId)) {
+  if (entry.taskId) {
     const task = await tx.task.findFirst({
       where: { companyId: entry.companyId, id: entry.taskId, deletedAt: null },
       select: { workOrderId: true, workOrder: { select: { customerId: true } } },
     });
-    workOrderId = workOrderId || task?.workOrderId || null;
-    customerId = customerId || task?.workOrder?.customerId || null;
+    if (task?.workOrderId) {
+      workOrderId = task.workOrderId;
+      customerId = task.workOrder?.customerId || customerId;
+    } else {
+      workOrderId = workOrderId || task?.workOrderId || null;
+      customerId = customerId || task?.workOrder?.customerId || null;
+    }
   }
 
   if (workOrderId && !customerId) {
@@ -239,7 +244,15 @@ const createRate = async (auth, body, req) => {
   }
 
   const subject = subjectWhere(body);
+  const lockKey = [
+    auth.companyId,
+    body.kind,
+    body.userId || "",
+    body.customerId || "",
+    body.workOrderId || "",
+  ].join(":");
   const created = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
     const existing = await tx.rateCard.findMany({
       where: tenantWhere(auth.companyId, subject),
       orderBy: { validFrom: "asc" },

@@ -617,7 +617,12 @@ const patchTimeEntry = async (auth, id, body, req) => {
   } else if (body.machineId !== undefined) {
     data.machineId = body.machineId;
   }
-  if (body.taskId !== undefined) data.taskId = body.taskId;
+  if (body.taskId !== undefined) {
+    data.taskId = body.taskId;
+    const taskLinks = await resolveTaskBillingLinks(auth.companyId, body.taskId);
+    data.workOrderId = taskLinks.workOrderId;
+    data.customerId = taskLinks.customerId;
+  }
 
   if (body.startTime) data.startTime = new Date(body.startTime);
   if (body.endTime) data.endTime = new Date(body.endTime);
