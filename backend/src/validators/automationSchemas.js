@@ -17,4 +17,5 @@ module.exports = {
   updateRuleSchema: z.object({ version: z.number().int().optional(), ...config }).strict(),
   timezoneSchema: z.object({ timezone: z.string().min(1).max(64) }).strict(),
   listQuerySchema: z.object({ limit: z.coerce.number().int().min(1).max(100).optional() }),
+  notificationsQuerySchema: z.object({ offset: z.coerce.number().int().min(0).max(1000).optional() }),
 };

@@ -28,7 +28,7 @@ automationRouter.post("/deliveries/:id/retry", manage, validate({ params }), rep
 
 const notificationsRouter = express.Router();
 notificationsRouter.use(requireAuth, requireTenant);
-notificationsRouter.get("/", reply((r) => svc.listNotifications(r.auth)));
+notificationsRouter.get("/", validate({ query: s.notificationsQuerySchema }), reply((r) => svc.listNotifications(r.auth, r.query)));
 notificationsRouter.patch("/:id/read", validate({ params }), reply((r) => svc.markRead(r.auth, r.params.id)));
 
 module.exports = { automationRouter, notificationsRouter };

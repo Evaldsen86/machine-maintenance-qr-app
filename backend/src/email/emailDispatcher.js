@@ -1,6 +1,6 @@
 const env = require("../config/env");
 const { createEmailProvider } = require("./providers");
-const { claimDueEmails, markSent, markFailed, renewEmailLease, cancelClaimedEmail } = require("./emailOutboxService");
+const { claimDueEmails, markSent, markFailed, renewEmailLease, cancelClaimedEmail, emailLeaseMs } = require("./emailOutboxService");
 
 let provider = null;
 let processing = false;
@@ -25,7 +25,10 @@ const dispatch = async (limit, companyId, now) => {
   const mailer = getProvider();
 
   for (const claimed of rows) {
-    if (!(await renewEmailLease(claimed, now))) continue;
+    // Live clock: a slow batch must extend each lease from the moment the row is handled.
+    if (!(await renewEmailLease(claimed, new Date()))) continue;
+    const beat = setInterval(() => renewEmailLease(claimed, new Date()).catch(() => false), Math.max(50, Math.floor(emailLeaseMs() / 3)));
+    try {
     let row = claimed;
     if (row.source === "automation") {
       // Lazy require: the guard depends on the outbox service.
@@ -55,6 +58,9 @@ const dispatch = async (limit, companyId, now) => {
     }
     // Outside the catch: a database error here must not be treated as a send failure.
     if (await markSent(row, result.messageId, null, { transport: mailer.name || null, isSimulated: Boolean(result.previewOnly) })) sent += 1;
+    } finally {
+      clearInterval(beat);
+    }
   }
 
   return { processed: rows.length, sent, failed, cancelled };

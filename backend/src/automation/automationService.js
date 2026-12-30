@@ -281,13 +281,36 @@ const getStatus = async (auth) => {
   };
 };
 
-const listNotifications = async ({ companyId, userId }) => {
+const PAGE = 30;
+const NOTE_SELECT = { id: true, type: true, severity: true, title: true, body: true, linkPath: true, readAt: true, createdAt: true };
+const NOTE_ORDER = [{ createdAt: "desc" }, { id: "desc" }];
+
+/**
+ * Unread rows come first, so older unread notifications stay reachable even when
+ * newer read ones would otherwise fill the page. `offset` pages through the rest.
+ */
+const listNotifications = async ({ companyId, userId }, { offset = 0 } = {}) => {
   const where = { companyId, userId, resolvedAt: null };
-  const [items, unread] = await Promise.all([
-    prisma.notification.findMany({ where, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, type: true, severity: true, title: true, body: true, linkPath: true, readAt: true, createdAt: true } }),
+  const [unread, read] = await Promise.all([
     prisma.notification.count({ where: { ...where, readAt: null } }),
+    prisma.notification.count({ where: { ...where, readAt: { not: null } } }),
   ]);
-  return { items, unread };
+  const items = [];
+  if (offset < unread) {
+    items.push(...(await prisma.notification.findMany({ where: { ...where, readAt: null }, orderBy: NOTE_ORDER, skip: offset, take: PAGE, select: NOTE_SELECT })));
+  }
+  if (items.length < PAGE) {
+    items.push(
+      ...(await prisma.notification.findMany({
+        where: { ...where, readAt: { not: null } },
+        orderBy: NOTE_ORDER,
+        skip: Math.max(0, offset - unread),
+        take: PAGE - items.length,
+        select: NOTE_SELECT,
+      }))
+    );
+  }
+  return { items, unread, hasMore: offset + items.length < unread + read };
 };
 
 const markRead = async ({ companyId, userId }, id) => {

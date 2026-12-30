@@ -432,6 +432,112 @@ describeDb("Jobs and automation (integration)", () => {
     expect(await count("notification", T, { userId: T.admin.id, type: "automation.failed" })).toBe(5);
   });
 
+  describe("review fixes", () => {
+    test("a slow batch renews each email lease from the current time", async () => {
+      process.env.EMAIL_LEASE_MS = "500";
+      try {
+        const rows = [await mail(T), await mail(T)];
+        const seen = [];
+        dispatcher.setEmailProviderForTests({
+          name: "mock",
+          send: async (m) => {
+            const row = await prisma.emailOutbox.findFirst({ where: { companyId: T.companyId, recipientEmail: m.to, status: "processing" } });
+            seen.push(row.lockedUntil.getTime());
+            // The first send outlasts the lease given at claim time.
+            if (seen.length === 1) await new Promise((r) => setTimeout(r, 900));
+            // Another dispatcher must not be able to reclaim the row being sent.
+            else seen.push(await outbox.recoverStuckEmails({ companyId: T.companyId }));
+            sent.push(m);
+            return { messageId: "m", previewOnly: true };
+          },
+        });
+        const result = await dispatcher.processEmailOutbox(5, { companyId: T.companyId });
+        expect(result.sent).toBe(2);
+        // The second row's lease was extended when it was handled, well past its claim-time lease.
+        expect(seen[1]).toBeGreaterThan(seen[0] + 600);
+        expect(seen[2]).toBe(0);
+        for (const r of rows) expect(await getMail(r.id)).toMatchObject({ status: "sent", attemptCount: 1 });
+      } finally {
+        delete process.env.EMAIL_LEASE_MS;
+      }
+    });
+
+    test("a long single send keeps its lease alive", async () => {
+      process.env.EMAIL_LEASE_MS = "300";
+      try {
+        const m = await mail(T);
+        let recovered = 0;
+        dispatcher.setEmailProviderForTests({
+          name: "mock",
+          send: async () => {
+            await new Promise((r) => setTimeout(r, 700));
+            recovered += (await outbox.claimDueEmails(5, { companyId: T.companyId })).length;
+            return { messageId: "m", previewOnly: true };
+          },
+        });
+        expect((await dispatcher.processEmailOutbox(5, { companyId: T.companyId })).sent).toBe(1);
+        expect(recovered).toBe(0);
+        expect(await getMail(m.id)).toMatchObject({ status: "sent", attemptCount: 1 });
+      } finally {
+        delete process.env.EMAIL_LEASE_MS;
+      }
+    });
+
+    test("a removed recipient does not receive queued reminders, and fallback is rechecked", async () => {
+      await submitted(T);
+      const rule = await enable(T, APPROVAL, { recipientConfig: { userIds: [T.leader.id], roleCodes: [] } });
+      await rerun(T, rule, evalOnly(T));
+      const queued = () => prisma.emailOutbox.findMany({ where: { companyId: T.companyId, source: "automation" } });
+      expect((await queued()).map((m) => m.recipientUserId)).toEqual([T.leader.id]);
+
+      // Replace the leader with the admin while the mail waits.
+      const upd = await api("patch", `/automation/rules/${rule.id}`, T.admin).send({ recipientConfig: { userIds: [T.admin.id], roleCodes: [] } });
+      expect(upd.status).toBe(200);
+      expect((await dispatcher.processEmailOutbox(5, { companyId: T.companyId })).cancelled).toBe(1);
+      expect(sent).toHaveLength(0);
+      expect((await queued())[0]).toMatchObject({ status: "cancelled", cancelReason: "recipient_removed" });
+
+      // The next run notifies the new recipient once.
+      await rerun(T, { id: rule.id });
+      expect(sent.map((m) => m.to)).toEqual([T.admin.email]);
+
+      // Fallback: configured recipient stops being a leader, so admins receive instead.
+      await api("patch", `/automation/rules/${rule.id}`, T.admin).send({ recipientConfig: { userIds: [], roleCodes: ["leader"] } });
+      await submitted(T);
+      await prisma.emailOutbox.deleteMany({ where: { companyId: T.companyId } });
+      await prisma.automationDelivery.deleteMany({ where: { companyId: T.companyId } });
+      sent.length = 0;
+      await rerun(T, { id: rule.id }, evalOnly(T));
+      expect((await queued()).map((m) => m.recipientUserId)).toEqual([T.leader.id]);
+      await prisma.userRole.deleteMany({ where: { companyId: T.companyId, userId: T.leader.id } });
+      await dispatcher.processEmailOutbox(5, { companyId: T.companyId });
+      expect(sent).toHaveLength(0);
+      await rerun(T, { id: rule.id });
+      expect(sent.map((m) => m.to)).toEqual([T.admin.email]);
+    });
+
+    test("older unread notifications stay reachable", async () => {
+      const base = Date.now() - 3600e3;
+      await prisma.notification.createMany({
+        data: Array.from({ length: 35 }, (_, i) => ({
+          companyId: T.companyId, userId: T.tech.id, type: "t", title: `n${i}`, body: "b", dedupKey: `n${i}`,
+          createdAt: new Date(base + i * 1000), readAt: i >= 5 ? new Date() : null,
+        })),
+      });
+      const first = (await api("get", "/notifications", T.tech)).body.data;
+      expect(first.unread).toBe(5);
+      expect(first.items.slice(0, 5).every((n) => !n.readAt)).toBe(true);
+      expect(first.hasMore).toBe(true);
+      const oldest = first.items.find((n) => n.title === "n0");
+      expect(oldest).toBeTruthy();
+      expect((await api("patch", `/notifications/${oldest.id}/read`, T.tech)).status).toBe(200);
+      const page2 = (await api("get", "/notifications?offset=30", T.tech)).body.data;
+      expect(page2.items.length).toBe(5);
+      expect(page2.hasMore).toBe(false);
+      expect((await api("get", "/notifications?offset=-1", T.tech)).status).toBe(400);
+    });
+  });
+
   test("tenant isolation", async () => {
     const O = await tenant();
     await timer(O);

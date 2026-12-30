@@ -5,6 +5,7 @@ const { renderReminder } = require("../email/templates/automationReminders");
 const { isAdmin, isLeader } = require("../utils/timeEntryRoles");
 const { isValidTimezone } = require("../jobs/schedule");
 const { getRuleType, stepsFor, APPROVAL_PENDING } = require("./registry");
+const { resolveRecipients } = require("../email/recipientResolver");
 
 const entryInclude = {
   user: { select: { id: true, fullName: true } },
@@ -24,6 +25,27 @@ const loadUsers = async (db, companyId, ids) => {
   return new Map(
     users.map((u) => [u.id, { userId: u.id, companyId, email: u.email.toLowerCase(), fullName: u.fullName, isCompanyAdmin: u.isCompanyAdmin, roles: u.userRoles.map((r) => r.role.code) }])
   );
+};
+
+const internalUsers = async (companyId, cfg) => {
+  const found = await resolveRecipients(companyId, { userIds: cfg.userIds || [], roleCodes: cfg.roleCodes || [], externalEmails: [] });
+  return [...(await loadUsers(prisma, companyId, found.map((r) => r.userId).filter(Boolean))).values()];
+};
+
+/** Resolve who may receive a step, using the rule's current configuration. */
+const resolveAudience = async (def, companyId, step, onSkipped) => {
+  if (def.audience(step.step) === "owner") return { owner: true };
+  const users = await internalUsers(companyId, step.recipientConfig);
+  const allowed = users.filter((u) => isLeader(u));
+  if (onSkipped && allowed.length < users.length) onSkipped(users.length - allowed.length);
+  return { allowed, fallback: await internalUsers(companyId, { roleCodes: ["admin"] }) };
+};
+
+const recipientsFor = async (db, def, companyId, step, audience, entry) => {
+  if (audience.owner) return [...(await loadUsers(db, companyId, [entry.userId])).values()];
+  const ok = (list) => list.filter((u) => mayReceive(def, step.step, u, entry));
+  const primary = ok(audience.allowed);
+  return primary.length ? primary : ok(audience.fallback);
 };
 
 const mayReceive = (def, step, user, entry) => {
@@ -73,22 +95,29 @@ const prepareForDispatch = async (row) => {
 
   const user = (await loadUsers(prisma, companyId, [row.recipientUserId].filter(Boolean))).get(row.recipientUserId);
   if (!user) return { cancel: "recipient_inactive" };
+  // Recipients can change while mail waits in the queue or for a retry.
+  const audience = await resolveAudience(def, companyId, step);
 
   const entries = await loadEntries(prisma, companyId, deliveries.map((d) => d.entityId));
   const live = [];
   const stale = [];
   for (const d of deliveries) {
     const e = entries.get(d.entityId);
-    if (d.status !== "cancelled" && !d.resolvedAt && stillOpen(def, e, d) && mayReceive(def, d.step, user, e)) live.push(e);
-    else stale.push(d.id);
+    if (d.status !== "cancelled" && !d.resolvedAt && stillOpen(def, e, d)) {
+      const current = await recipientsFor(prisma, def, companyId, step, audience, e);
+      if (current.some((u) => u.userId === user.userId)) live.push(e);
+      else stale.push({ id: d.id, reason: "recipient_removed" });
+    } else stale.push({ id: d.id, reason: "resolved" });
   }
-  if (!live.length) return { cancel: "resolved" };
+  if (!live.length) return { cancel: stale.every((x) => x.reason === "recipient_removed") ? "recipient_removed" : "resolved" };
   if (!stale.length && user.email === row.recipientEmail) return { row };
 
-  await prisma.automationDelivery.updateMany({
-    where: { companyId, id: { in: stale }, status: { not: "cancelled" } },
-    data: { status: "cancelled", lastError: "resolved", resolvedAt: new Date() },
-  });
+  for (const { id, reason } of stale) {
+    await prisma.automationDelivery.updateMany({
+      where: { companyId, id, status: { not: "cancelled" } },
+      data: { status: "cancelled", lastError: reason, resolvedAt: new Date() },
+    });
+  }
   const company = await prisma.company.findUnique({ where: { id: companyId } });
   const msg = buildMessage(def, step, live, zoneOf(company));
   const updated = await prisma.emailOutbox.update({
@@ -181,4 +210,4 @@ const withdrawUnsent = async (tx, companyId, ruleId, now = new Date()) => {
   });
 };
 
-module.exports = { entryInclude, zoneOf, loadUsers, mayReceive, buildMessage, prepareForDispatch, resolveForEntry, reconcileRule, withdrawUnsent };
+module.exports = { entryInclude, zoneOf, loadUsers, mayReceive, resolveAudience, recipientsFor, buildMessage, prepareForDispatch, resolveForEntry, reconcileRule, withdrawUnsent };

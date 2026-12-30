@@ -5,7 +5,11 @@ const { ts } = require("../lib/sqlTime");
 const { recordAuditLog } = require("../services/auditLogService");
 const env = require("../config/env");
 
-const LEASE_MS = 5 * 60 * 1000;
+// Read at call time so tests can shorten the lease.
+const emailLeaseMs = () => {
+  const v = Number(process.env.EMAIL_LEASE_MS);
+  return Number.isFinite(v) && v >= 100 ? v : 5 * 60 * 1000;
+};
 
 const backoffMs = (attemptCount) => {
   if (attemptCount <= 1) return 60 * 1000;
@@ -91,7 +95,7 @@ const dueFilter = (now) => Prisma.sql`
 
 const expiredFilter = (now) => Prisma.sql`
   status = 'processing'
-  AND (locked_until < ${ts(now)} OR (locked_until IS NULL AND updated_at < ${ts(new Date(now.getTime() - LEASE_MS))}))`;
+  AND (locked_until < ${ts(now)} OR (locked_until IS NULL AND updated_at < ${ts(new Date(now.getTime() - emailLeaseMs()))}))`;
 
 /** Keep linked automation deliveries in step with their outbox row. */
 const syncDeliveries = (tx, row, status, extra = {}) =>
@@ -179,7 +183,7 @@ const claimDueEmails = async (limit = 20, { companyId, now = new Date() } = {}) 
         status: "processing",
         attemptCount: { increment: 1 },
         lockedBy: crypto.randomUUID(),
-        lockedUntil: new Date(now.getTime() + LEASE_MS),
+        lockedUntil: new Date(now.getTime() + emailLeaseMs()),
       },
     });
     return tx.emailOutbox.findMany({ where: { id: { in: ids } }, orderBy: { scheduledAt: "asc" } });
@@ -196,7 +200,7 @@ const whileClaimed = (row, fn) =>
 const renewEmailLease = async (row, now = new Date()) =>
   (await prisma.emailOutbox.updateMany({
     where: { id: row.id, status: "processing", lockedBy: row.lockedBy },
-    data: { lockedUntil: new Date(now.getTime() + LEASE_MS) },
+    data: { lockedUntil: new Date(now.getTime() + emailLeaseMs()) },
   })).count === 1;
 
 const markSent = async (row, messageId, actorUserId = null, { transport = null, isSimulated = false } = {}) =>
@@ -257,4 +261,5 @@ module.exports = {
   cancelClaimedEmail,
   cancelEmail,
   backoffMs,
+  emailLeaseMs,
 };

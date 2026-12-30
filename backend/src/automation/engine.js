@@ -1,11 +1,9 @@
 const { prisma } = require("../lib/prisma");
 const { enqueueEmail } = require("../email/emailOutboxService");
-const { resolveRecipients } = require("../email/recipientResolver");
 const { recordAuditLog } = require("../services/auditLogService");
-const { isLeader } = require("../utils/timeEntryRoles");
 const { enqueueJob, assertLease, PermanentJobError } = require("../jobs/queue");
 const { getRuleType, ruleConfigSchema, stepsFor, dueAt, isDue, deliveryKey, candidateWhere } = require("./registry");
-const { entryInclude, zoneOf, loadUsers, mayReceive, buildMessage, reconcileRule, withdrawUnsent } = require("./lifecycle");
+const { entryInclude, zoneOf, resolveAudience, recipientsFor, buildMessage, reconcileRule, withdrawUnsent } = require("./lifecycle");
 
 const MAX_DELIVERIES_PER_RUN = 500;
 const PAUSE_AFTER_FAILURES = 5;
@@ -22,31 +20,9 @@ const configOf = (r) => ({
   escalation: r.escalation,
 });
 
-const internalUsers = async (companyId, cfg) => {
-  const found = await resolveRecipients(companyId, { userIds: cfg.userIds || [], roleCodes: cfg.roleCodes || [], externalEmails: [] });
-  return [...(await loadUsers(prisma, companyId, found.map((r) => r.userId).filter(Boolean))).values()];
-};
-
 const bump = (stats, reason, n = 1) => {
   stats.skipped += n;
   stats.reasons[reason] = (stats.reasons[reason] || 0) + n;
-};
-
-/** Resolve who may receive each step, once per run. */
-const resolveAudience = async (def, companyId, step, stats) => {
-  if (def.audience(step.step) === "owner") return { owner: true };
-  const users = await internalUsers(companyId, step.recipientConfig);
-  const allowed = users.filter((u) => isLeader(u));
-  if (allowed.length < users.length) bump(stats, "recipient_not_permitted", users.length - allowed.length);
-  const fallback = await internalUsers(companyId, { roleCodes: ["admin"] });
-  return { allowed, fallback };
-};
-
-const recipientsFor = async (tx, def, companyId, step, audience, entry) => {
-  if (audience.owner) return [...(await loadUsers(tx, companyId, [entry.userId])).values()];
-  const ok = (list) => list.filter((u) => mayReceive(def, step.step, u, entry));
-  const primary = ok(audience.allowed);
-  return primary.length ? primary : ok(audience.fallback);
 };
 
 /**
@@ -212,7 +188,7 @@ const run = async (job, now = new Date()) => {
   for (const step of active) {
     const due = candidates.filter((c) => isDue(def, c, step, now)).map((c) => c.id);
     if (!due.length || aborted) continue;
-    const audience = await resolveAudience(def, companyId, step, stats);
+    const audience = await resolveAudience(def, companyId, step, (n) => bump(stats, "recipient_not_permitted", n));
     const size = def.deliveryMode === "digest" ? 500 : 1;
     const groups = [];
     for (let i = 0; i < due.length; i += size) groups.push(due.slice(i, i + size));
@@ -292,4 +268,4 @@ const onJobFailure = async (tx, job, { dead, lastError, now }) => {
   });
 };
 
-module.exports = { run, onJobFailure, configOf, scheduleKey, maxAttemptsOf, internalUsers };
+module.exports = { run, onJobFailure, configOf, scheduleKey, maxAttemptsOf, resolveAudience };

@@ -9,14 +9,20 @@ import { InboxItem, formatTime } from '@/lib/automation';
 const NotificationBell = () => {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [inbox, setInbox] = useState<{ items: InboxItem[]; unread: number }>({ items: [], unread: 0 });
+  const [inbox, setInbox] = useState<{ items: InboxItem[]; unread: number; hasMore?: boolean }>({ items: [], unread: 0 });
+  const [shown, setShown] = useState(30);
   const [error, setError] = useState(false);
 
-  const load = useCallback(() => {
-    api<{ items: InboxItem[]; unread: number }>('/notifications')
-      .then((d) => { setInbox(d); setError(false); })
+  const load = useCallback((limit = shown) => {
+    // The API pages at 30; requesting further pages keeps older unread rows reachable.
+    const pages = Math.ceil(limit / 30);
+    Promise.all(Array.from({ length: pages }, (_, i) => api<{ items: InboxItem[]; unread: number; hasMore: boolean }>(`/notifications?offset=${i * 30}`)))
+      .then((parts) => {
+        setInbox({ items: parts.flatMap((p) => p.items), unread: parts[0].unread, hasMore: parts[parts.length - 1].hasMore });
+        setError(false);
+      })
       .catch(() => setError(true));
-  }, []);
+  }, [shown]);
 
   useEffect(() => {
     load();
@@ -31,6 +37,12 @@ const NotificationBell = () => {
       setOpen(false);
       navigate(n.linkPath);
     }
+  };
+
+  const more = () => {
+    const next = shown + 30;
+    setShown(next);
+    load(next);
   };
 
   return (
@@ -58,6 +70,9 @@ const NotificationBell = () => {
             </li>
           ))}
         </ul>
+        {inbox.hasMore && (
+          <button type="button" onClick={more} className="w-full border-t px-4 py-2 text-sm text-muted-foreground hover:bg-muted">Vis flere</button>
+        )}
       </PopoverContent>
     </Popover>
   );
