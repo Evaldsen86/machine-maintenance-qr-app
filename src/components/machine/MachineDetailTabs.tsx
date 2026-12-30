@@ -119,7 +119,7 @@ const MachineDetailTabs: React.FC<MachineDetailTabsProps> = ({
         <TabsContent value="tasks" className="space-y-8 animate-fade-in">
           <MachineTasksList 
             machine={machine}
-            onTaskUpdate={writesDisabled ? () => undefined : onTaskUpdate}
+            onTaskUpdate={writesDisabled ? () => false : onTaskUpdate}
             onTaskSubmit={writesDisabled ? undefined : onTaskSubmit}
           />
         </TabsContent>

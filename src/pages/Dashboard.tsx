@@ -37,6 +37,8 @@ import QRScanner from '@/components/QRScanner';
 import { Machine, Task } from '@/types';
 import { mockUsers } from '@/data/mockData';
 import { toast } from "@/components/ui/use-toast";
+import { isApiConfigured } from '@/lib/apiClient';
+import { refuseUnsavedApiTaskWrite } from '@/lib/apiTaskWrite';
 
 const Dashboard = () => {
   const { user, hasPermission } = useAuth();
@@ -90,10 +92,12 @@ const Dashboard = () => {
   };
 
   const handleTaskUpdateFromDialog = (updatedTask: Task) => {
+    if (refuseUnsavedApiTaskWrite()) return false;
     if (dashboardMachine) {
       updateTask(dashboardMachine.id, updatedTask.id, updatedTask);
       setDashboardTask(updatedTask);
     }
+    return true;
   };
   
   const filteredMachines = machines.filter(machine => 
@@ -350,6 +354,11 @@ const Dashboard = () => {
               </TabsContent>
 
               <TabsContent value="tasks" className="space-y-4">
+                {isApiConfigured() && (
+                  <p className="text-sm text-muted-foreground">
+                    Opgaver kan ikke redigeres eller fuldføres, når API er slået til. Ændringer bliver ikke gemt.
+                  </p>
+                )}
                 <div className="flex gap-2 mb-4">
                   <Button
                     variant={taskViewMode === 'machine' ? 'default' : 'outline'}
@@ -370,7 +379,9 @@ const Dashboard = () => {
                   <TaskOverview 
                     machines={machines} 
                     onTaskUpdate={(updatedTask, machineId) => {
+                      if (refuseUnsavedApiTaskWrite()) return false;
                       updateTask(machineId, updatedTask.id, updatedTask);
+                      return true;
                     }}
                   />
                 ) : (
@@ -454,9 +465,7 @@ const Dashboard = () => {
             setDashboardTask(null);
             setDashboardMachine(null);
           }}
-          onTaskUpdate={(updatedTask) => {
-            handleTaskUpdateFromDialog(updatedTask);
-          }}
+          onTaskUpdate={(updatedTask) => handleTaskUpdateFromDialog(updatedTask)}
         />
       )}
     </div>

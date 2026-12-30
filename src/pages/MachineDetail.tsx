@@ -66,6 +66,7 @@ const MachineDetail = () => {
   const [show3DDialog, setShow3DDialog] = useState(false);
   const [processingAction, setProcessingAction] = useState(false);
   const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
+  const [timeHistoryKey, setTimeHistoryKey] = useState(0);
   const apiRecordsUnavailable = isApiConfigured();
   
   const isMobile = useIsMobile();
@@ -737,6 +738,7 @@ const MachineDetail = () => {
             <MachineTimeEntryHistory
               machineId={machineState.id}
               readAllTimeEntries={Boolean(user.capabilities.readAllTimeEntries)}
+              refreshKey={timeHistoryKey}
             />
           </div>
         )}
@@ -749,6 +751,7 @@ const MachineDetail = () => {
               equipmentType={selectedEquipmentType as EquipmentType}
               onTimeEntryUpdate={handleTimeEntryUpdate}
               onTimeEntryDelete={handleTimeEntryDelete}
+              onServerTimeChanged={() => setTimeHistoryKey((key) => key + 1)}
             />
             <MachineDetailTabs
               machine={machineState}

@@ -17,9 +17,11 @@ const STATUS: Record<string, string> = {
 const MachineTimeEntryHistory = ({
   machineId,
   readAllTimeEntries,
+  refreshKey = 0,
 }: {
   machineId: string;
   readAllTimeEntries: boolean;
+  refreshKey?: number;
 }) => {
   const [entries, setEntries] = useState<ServerTimeEntry[] | null>(null);
 
@@ -36,7 +38,7 @@ const MachineTimeEntryHistory = ({
     return () => {
       cancelled = true;
     };
-  }, [machineId]);
+  }, [machineId, refreshKey]);
 
   return (
     <Card data-testid="machine-time-entries">
