@@ -32,6 +32,7 @@ const capabilitiesFor = (auth) => ({
   manageRates: Boolean(isAdmin(auth) || isFinance(auth)),
   readCostRates: Boolean(isAdmin(auth) || isFinance(auth)),
   readSalesRates: Boolean(isAdmin(auth) || isFinance(auth) || isLeader(auth)),
+  exportPayroll: Boolean(isAdmin(auth) || isFinance(auth)),
 });
 
 module.exports = { PERMISSIONS, capabilitiesFor, isFinance };

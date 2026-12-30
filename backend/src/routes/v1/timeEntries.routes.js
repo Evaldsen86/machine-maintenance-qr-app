@@ -15,7 +15,9 @@ const {
   adminOverrideBodySchema,
   timeEntryIdParamSchema,
 } = require("../../validators/timeEntrySchemas");
+const { payrollCandidatesQuerySchema } = require("../../validators/payrollSchemas");
 const timeEntryService = require("../../services/timeEntryService");
+const payrollService = require("../../services/payrollService");
 
 const router = express.Router();
 
@@ -69,6 +71,15 @@ router.get(
   "/queue",
   asyncHandler(async (req, res) => {
     const entries = await timeEntryService.getApprovalQueue(req.auth);
+    res.json({ success: true, data: entries });
+  })
+);
+
+router.get(
+  "/payroll-candidates",
+  validate({ query: payrollCandidatesQuerySchema }),
+  asyncHandler(async (req, res) => {
+    const entries = await payrollService.listCandidates(req.auth, req.query);
     res.json({ success: true, data: entries });
   })
 );
