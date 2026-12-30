@@ -93,11 +93,37 @@ const INVOICE_INCLUDE = {
   creditsInvoice: { select: { id: true, invoiceNumber: true, status: true } },
 };
 
+const sortedIds = (ids) => [...new Set((ids || []).filter(Boolean))].sort();
+
+const lockTimeEntries = async (tx, companyId, ids) => {
+  for (const id of sortedIds(ids)) {
+    await tx.$queryRaw`SELECT id FROM time_entries WHERE id = ${id}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
+  }
+};
+
+const lockTimeEntryParts = async (tx, companyId, ids) => {
+  for (const id of sortedIds(ids)) {
+    await tx.$queryRaw`SELECT id FROM time_entry_parts WHERE id = ${id}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
+  }
+};
+
+const lockSaleLines = async (tx, companyId, ids) => {
+  for (const id of sortedIds(ids)) {
+    await tx.$queryRaw`SELECT id FROM inventory_sale_lines WHERE id = ${id}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
+  }
+};
+
 const lockItems = async (tx, companyId, ids) => {
-  const ordered = [...new Set(ids)].sort();
-  for (const id of ordered) {
+  for (const id of sortedIds(ids)) {
     await tx.$queryRaw`SELECT id FROM billable_items WHERE id = ${id}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
   }
+};
+
+const lockOpenCheckRows = async (tx, companyId, rows) => {
+  await lockTimeEntries(tx, companyId, rows.timeEntryIds);
+  await lockTimeEntryParts(tx, companyId, rows.partIds);
+  await lockSaleLines(tx, companyId, rows.saleLineIds);
+  await lockItems(tx, companyId, rows.billableItemIds);
 };
 
 const nextInvoiceNumber = async (tx, companyId, scope, prefix) => {
@@ -826,16 +852,86 @@ const saleLineIsOpen = async (client, companyId, sale) => {
   return true;
 };
 
-const lockOpenUninvoicedSource = async (tx, companyId, sourceId) => {
-  await tx.$queryRaw`SELECT id FROM billable_items WHERE id = ${sourceId}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
-  await tx.$queryRaw`SELECT id FROM inventory_sale_lines WHERE id = ${sourceId}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
+const collectOpenCheckRows = async (tx, companyId, sourceId) => {
+  const rows = { timeEntryIds: [], partIds: [], saleLineIds: [], billableItemIds: [] };
+  const item = await tx.billableItem.findFirst({
+    where: { id: sourceId, companyId },
+    include: { timeEntryPart: true, stockMovement: true },
+  });
+  if (item) {
+    rows.billableItemIds.push(item.id);
+    if (item.timeEntryId) rows.timeEntryIds.push(item.timeEntryId);
+    if (item.timeEntryPartId) {
+      rows.partIds.push(item.timeEntryPartId);
+      const part =
+        item.timeEntryPart?.id === item.timeEntryPartId
+          ? item.timeEntryPart
+          : await tx.timeEntryPart.findFirst({ where: { id: item.timeEntryPartId, companyId } });
+      if (part?.timeEntryId) rows.timeEntryIds.push(part.timeEntryId);
+    }
+    if (item.stockMovement?.sourceType === "time_entry" && item.stockMovement.sourceId) {
+      rows.timeEntryIds.push(item.stockMovement.sourceId);
+    }
+  }
   const sale = await tx.inventorySaleLine.findFirst({
     where: { id: sourceId, companyId },
-    include: { inventoryPart: true },
   });
-  if (sale?.stockMovementId) {
-    await tx.$queryRaw`SELECT id FROM billable_items WHERE company_id = ${companyId}::uuid AND stock_movement_id = ${sale.stockMovementId}::uuid FOR UPDATE`;
+  if (sale) {
+    rows.saleLineIds.push(sale.id);
+    const movement = await movementForSale(tx, companyId, sale);
+    if (movement?.sourceType === "time_entry" && movement.sourceId) rows.timeEntryIds.push(movement.sourceId);
+    if (sale.stockMovementId) {
+      const linked = await tx.billableItem.findMany({
+        where: { companyId, stockMovementId: sale.stockMovementId },
+        select: { id: true },
+      });
+      for (const row of linked) rows.billableItemIds.push(row.id);
+    }
   }
+  return rows;
+};
+
+const lockTimeEntryClosure = async (tx, companyId, timeEntryId) => {
+  await lockTimeEntries(tx, companyId, [timeEntryId]);
+  const parts = await tx.timeEntryPart.findMany({
+    where: { companyId, timeEntryId },
+    select: { id: true },
+  });
+  const partIds = parts.map((part) => part.id);
+  await lockTimeEntryParts(tx, companyId, partIds);
+  const movements = await tx.stockMovement.findMany({
+    where: { companyId, sourceType: "time_entry", sourceId: timeEntryId },
+    select: { id: true },
+  });
+  const movementIds = movements.map((movement) => movement.id);
+  const items = await tx.billableItem.findMany({
+    where: {
+      companyId,
+      OR: [
+        { timeEntryId },
+        ...(partIds.length ? [{ timeEntryPartId: { in: partIds } }] : []),
+        ...(movementIds.length ? [{ stockMovementId: { in: movementIds } }] : []),
+      ],
+    },
+    select: { id: true },
+  });
+  await lockItems(
+    tx,
+    companyId,
+    items.map((item) => item.id)
+  );
+};
+
+const lockOpenUninvoicedSource = async (tx, companyId, sourceId) => {
+  const discovered = await collectOpenCheckRows(tx, companyId, sourceId);
+  await lockTimeEntries(tx, companyId, discovered.timeEntryIds);
+  await lockTimeEntryParts(tx, companyId, discovered.partIds);
+  await lockSaleLines(tx, companyId, discovered.saleLineIds);
+  const locked = await collectOpenCheckRows(tx, companyId, sourceId);
+  await lockTimeEntries(tx, companyId, locked.timeEntryIds);
+  await lockTimeEntryParts(tx, companyId, locked.partIds);
+  await lockSaleLines(tx, companyId, locked.saleLineIds);
+  await lockItems(tx, companyId, [...discovered.billableItemIds, ...locked.billableItemIds]);
   const item = await tx.billableItem.findFirst({
     where: { id: sourceId, companyId },
     include: OPEN_ITEM_INCLUDE,
@@ -843,6 +939,10 @@ const lockOpenUninvoicedSource = async (tx, companyId, sourceId) => {
   if (item) {
     return (await billableItemIsOpen(tx, companyId, item)) ? { id: item.id, sourceKind: "billable_item" } : null;
   }
+  const sale = await tx.inventorySaleLine.findFirst({
+    where: { id: sourceId, companyId },
+    include: { inventoryPart: true },
+  });
   if (sale && (await saleLineIsOpen(tx, companyId, sale))) {
     return { id: sale.id, sourceKind: "sale_line" };
   }
@@ -932,8 +1032,8 @@ const createDraft = async (auth, body, req) => {
   const created = await prisma.$transaction(async (tx) => {
     let customer = await ensureCustomer(tx, auth.companyId, body, auth, req);
     const billableItemIds = [...(body.billableItemIds || [])];
-    for (const saleLineId of body.saleLineIds || []) {
-      await tx.$queryRaw`SELECT id FROM inventory_sale_lines WHERE id = ${saleLineId}::uuid AND company_id = ${auth.companyId}::uuid FOR UPDATE`;
+    for (const saleLineId of sortedIds(body.saleLineIds || [])) {
+      await lockSaleLines(tx, auth.companyId, [saleLineId]);
       const sale = await tx.inventorySaleLine.findFirst({
         where: { id: saleLineId, companyId: auth.companyId },
         include: { inventoryPart: true },
@@ -1558,6 +1658,7 @@ module.exports = {
   listUninvoiced,
   listOpenUninvoicedSources,
   lockOpenUninvoicedSource,
+  lockTimeEntryClosure,
   createDraft,
   createDraftFromSale,
   patchDraft,

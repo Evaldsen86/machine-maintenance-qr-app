@@ -250,14 +250,13 @@ describeDb("Uninvoiced overview and reminders (integration)", () => {
     expect(mailsAgain).toBe(mails.length);
   });
 
-  const waitForLockWait = async () => {
+  const waitUntilBlockedBy = async (holderPid) => {
     for (let attempt = 0; attempt < 80; attempt += 1) {
       const rows = await prisma.$queryRaw`
         SELECT 1
         FROM pg_stat_activity
         WHERE datname = current_database()
-          AND wait_event_type = 'Lock'
-          AND pid <> pg_backend_pid()
+          AND ${holderPid}::int = ANY(pg_blocking_pids(pid))
         LIMIT 1
       `;
       if (rows.length) return;
@@ -266,7 +265,7 @@ describeDb("Uninvoiced overview and reminders (integration)", () => {
     throw new Error("Timed out waiting for the source lock");
   };
 
-  const reserveWhileLocked = async (item, hold) => {
+  const closeWhileLocked = async (lockSource, closeSource, hold) => {
     let release;
     const released = new Promise((resolve) => {
       release = resolve;
@@ -277,9 +276,29 @@ describeDb("Uninvoiced overview and reminders (integration)", () => {
     });
     const holder = prisma.$transaction(
       async (tx) => {
-        await tx.$queryRaw`SELECT id FROM billable_items WHERE id = ${item.id}::uuid AND company_id = ${A.company.id}::uuid FOR UPDATE`;
-        locked();
+        const [{ pid }] = await tx.$queryRaw`SELECT pg_backend_pid()::int AS pid`;
+        await lockSource(tx);
+        locked(pid);
         await released;
+        await closeSource(tx);
+      },
+      { timeout: 20000 }
+    );
+    const holderPid = await lockedReady;
+    const pending = Promise.resolve().then(hold);
+    try {
+      await waitUntilBlockedBy(holderPid);
+    } finally {
+      release();
+      await holder;
+    }
+    return pending;
+  };
+
+  const reserveWhileLocked = async (item, hold) =>
+    closeWhileLocked(
+      (tx) => tx.$queryRaw`SELECT id FROM billable_items WHERE id = ${item.id}::uuid AND company_id = ${A.company.id}::uuid FOR UPDATE`,
+      async (tx) => {
         const invoice = await tx.invoice.create({
           data: {
             companyId: A.company.id,
@@ -319,18 +338,8 @@ describeDb("Uninvoiced overview and reminders (integration)", () => {
           },
         });
       },
-      { timeout: 20000 }
+      hold
     );
-    await lockedReady;
-    const pending = Promise.resolve().then(hold);
-    try {
-      await waitForLockWait();
-    } finally {
-      release();
-      await holder;
-    }
-    return pending;
-  };
 
   test("a delay write refuses when the source is invoiced before the transaction re-check", async () => {
     const entry = await approvedEntry(A, { description: "Fiktiv kilde lukket før forsinkelse" });
@@ -376,6 +385,184 @@ describeDb("Uninvoiced overview and reminders (integration)", () => {
         where: { companyId: A.company.id, entityType: "uninvoiced_reminder", action: "create", details: { path: ["sourceId"], equals: item.id } },
       })
     ).toBe(0);
+  });
+
+  const lockTimeEntry = (entryId) => (tx) =>
+    tx.$queryRaw`SELECT id FROM time_entries WHERE id = ${entryId}::uuid AND company_id = ${A.company.id}::uuid FOR UPDATE`;
+
+  const softDeleteEntry = (entryId) => async (tx) => {
+    const deletedAt = new Date();
+    await tx.timeEntry.updateMany({
+      where: { id: entryId, companyId: A.company.id },
+      data: { deletedAt },
+    });
+    await tx.timeEntryPart.updateMany({
+      where: { timeEntryId: entryId, companyId: A.company.id },
+      data: { deletedAt },
+    });
+  };
+
+  const closeEntry = (entryId, data) => async (tx) => {
+    await tx.timeEntry.updateMany({
+      where: { id: entryId, companyId: A.company.id },
+      data,
+    });
+  };
+
+  const expectDelayRefused = async (item, refused) => {
+    expect(refused.status).toBe(409);
+    expect(await prisma.uninvoicedDelay.count({ where: { companyId: A.company.id, sourceId: item.id } })).toBe(0);
+    expect(
+      await prisma.auditLog.count({
+        where: { companyId: A.company.id, entityType: "uninvoiced_delay", action: "create", details: { path: ["sourceId"], equals: item.id } },
+      })
+    ).toBe(0);
+  };
+
+  const expectReminderRefused = async (item) => {
+    expect(await prisma.uninvoicedReminder.count({ where: { companyId: A.company.id, sourceId: item.id } })).toBe(0);
+    expect(
+      await prisma.emailOutbox.count({
+        where: { companyId: A.company.id, notificationType: "uninvoiced_work_reminder", entityId: item.id },
+      })
+    ).toBe(0);
+    expect(
+      await prisma.auditLog.count({
+        where: { companyId: A.company.id, entityType: "uninvoiced_reminder", action: "create", details: { path: ["sourceId"], equals: item.id } },
+      })
+    ).toBe(0);
+  };
+
+  test("a delay write refuses when the source is deleted before the transaction re-check", async () => {
+    const entry = await approvedEntry(A, { description: "Fiktiv kilde slettet før forsinkelse" });
+    const overview = await api("get", "/billing/uninvoiced-overview", A.admin.jwt).expect(200);
+    const item = overview.body.data.items.find((row) => row.source?.timeEntryId === entry.id);
+    expect(item).toBeTruthy();
+
+    const refused = await closeWhileLocked(lockTimeEntry(entry.id), softDeleteEntry(entry.id), () =>
+      api("post", `/billing/uninvoiced/${item.id}/delay`, A.admin.jwt).send({
+        reason: "dispute",
+        note: "Fiktiv sletning",
+      })
+    );
+    await expectDelayRefused(item, refused);
+  });
+
+  test("a reminder write refuses when the source is deleted before the transaction re-check", async () => {
+    const approvedAt = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+    const entry = await approvedEntry(A, {
+      description: "Fiktiv kilde slettet før påmindelse",
+      approvedAt,
+      startTime: new Date(approvedAt.getTime() - 3 * 60 * 60 * 1000),
+    });
+    const overview = await api("get", "/billing/uninvoiced-overview", A.admin.jwt).expect(200);
+    const item = overview.body.data.items.find((row) => row.source?.timeEntryId === entry.id);
+    expect(item).toBeTruthy();
+
+    await closeWhileLocked(lockTimeEntry(entry.id), softDeleteEntry(entry.id), () =>
+      runRemindersForCompany(A.company.id, new Date())
+    );
+    await expectReminderRefused(item);
+  });
+
+  test("a delay write refuses when admin override closes the source before the transaction re-check", async () => {
+    const entry = await approvedEntry(A, { description: "Fiktiv kilde lukket af admin før forsinkelse" });
+    const overview = await api("get", "/billing/uninvoiced-overview", A.admin.jwt).expect(200);
+    const item = overview.body.data.items.find((row) => row.source?.timeEntryId === entry.id);
+    expect(item).toBeTruthy();
+
+    const refused = await closeWhileLocked(
+      lockTimeEntry(entry.id),
+      closeEntry(entry.id, { billableMinutes: 0, nonBillableMinutes: 90 }),
+      () =>
+        api("post", `/billing/uninvoiced/${item.id}/delay`, A.admin.jwt).send({
+          reason: "dispute",
+          note: "Fiktiv admin",
+        })
+    );
+    await expectDelayRefused(item, refused);
+  });
+
+  test("a reminder write refuses when admin override closes the source before the transaction re-check", async () => {
+    const approvedAt = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+    const entry = await approvedEntry(A, {
+      description: "Fiktiv kilde lukket af admin før påmindelse",
+      approvedAt,
+      startTime: new Date(approvedAt.getTime() - 3 * 60 * 60 * 1000),
+    });
+    const overview = await api("get", "/billing/uninvoiced-overview", A.admin.jwt).expect(200);
+    const item = overview.body.data.items.find((row) => row.source?.timeEntryId === entry.id);
+    expect(item).toBeTruthy();
+
+    await closeWhileLocked(lockTimeEntry(entry.id), closeEntry(entry.id, { billingStatus: "billed" }), () =>
+      runRemindersForCompany(A.company.id, new Date())
+    );
+    await expectReminderRefused(item);
+  });
+
+  test("delete and admin override wait for the time-entry lock before closing a source", async () => {
+    const deleted = await approvedEntry(A, { description: "Fiktiv kilde til slettelås" });
+    const overridden = await approvedEntry(A, { description: "Fiktiv kilde til adminlås" });
+    await api("get", "/billing/uninvoiced-overview", A.admin.jwt).expect(200);
+
+    let releaseDelete;
+    const deleteReleased = new Promise((resolve) => {
+      releaseDelete = resolve;
+    });
+    let deleteLocked;
+    const deleteReady = new Promise((resolve) => {
+      deleteLocked = resolve;
+    });
+    const deleteHolder = prisma.$transaction(
+      async (tx) => {
+        const [{ pid }] = await tx.$queryRaw`SELECT pg_backend_pid()::int AS pid`;
+        await tx.$queryRaw`SELECT id FROM time_entries WHERE id = ${deleted.id}::uuid AND company_id = ${A.company.id}::uuid FOR UPDATE`;
+        deleteLocked(pid);
+        await deleteReleased;
+      },
+      { timeout: 20000 }
+    );
+    const deletePid = await deleteReady;
+    const deletePending = Promise.resolve().then(() => api("delete", `/time-entries/${deleted.id}`, A.admin.jwt));
+    try {
+      await waitUntilBlockedBy(deletePid);
+    } finally {
+      releaseDelete();
+      await deleteHolder;
+    }
+    expect((await deletePending).status).toBe(200);
+
+    let releaseOverride;
+    const overrideReleased = new Promise((resolve) => {
+      releaseOverride = resolve;
+    });
+    let overrideLocked;
+    const overrideReady = new Promise((resolve) => {
+      overrideLocked = resolve;
+    });
+    const overrideHolder = prisma.$transaction(
+      async (tx) => {
+        const [{ pid }] = await tx.$queryRaw`SELECT pg_backend_pid()::int AS pid`;
+        await tx.$queryRaw`SELECT id FROM time_entries WHERE id = ${overridden.id}::uuid AND company_id = ${A.company.id}::uuid FOR UPDATE`;
+        overrideLocked(pid);
+        await overrideReleased;
+      },
+      { timeout: 20000 }
+    );
+    const overridePid = await overrideReady;
+    const overridePending = Promise.resolve().then(() =>
+      api("patch", `/time-entries/${overridden.id}/admin`, A.admin.jwt).send({
+        reason: "Fiktiv lukning",
+        billableMinutes: 0,
+      })
+    );
+    try {
+      await waitUntilBlockedBy(overridePid);
+    } finally {
+      releaseOverride();
+      await overrideHolder;
+    }
+    expect((await overridePending).status).toBe(200);
   });
 
   test("a source invoiced before a reminder is due does not get that reminder", async () => {
