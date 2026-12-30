@@ -447,6 +447,14 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     const total = subtotal;
     const dueDate = new Date();
     dueDate.setDate(dueDate.getDate() + 14);
+    if (isApiConfigured() && items.some((item) => item.type !== 'part')) {
+      toast({
+        variant: "destructive",
+        title: "Faktura kunne ikke oprettes",
+        description: "Tilbudslinjer uden fakturerbar kilde kan ikke faktureres. Kun et tilbud, hvor hver reservedel matcher et ubrugt salg, kan oprettes som kladde.",
+      });
+      return;
+    }
     try {
       const inv = await addInvoice({
         customerId: 'default',

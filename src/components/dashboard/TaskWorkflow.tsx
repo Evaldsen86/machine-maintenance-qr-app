@@ -547,6 +547,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
         unitPrice: part.unitPrice,
         totalPrice: part.totalPrice,
         partId: part.id,
+        inventoryPartId: part.inventoryPartId,
         timeEntryId: entry.id,
       });
     });

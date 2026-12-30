@@ -61,6 +61,7 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             unitPrice: part.unitPrice,
             totalPrice: part.totalPrice,
             partId: part.id,
+            inventoryPartId: part.inventoryPartId,
             timeEntryId: entry.id,
           });
         });

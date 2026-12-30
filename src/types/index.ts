@@ -403,6 +403,7 @@ export interface InvoiceItem {
   totalPrice: number;
   timeEntryId?: string;
   partId?: string;
+  inventoryPartId?: string;
   billableItemId?: string;
   source?: {
     sourceType?: string;

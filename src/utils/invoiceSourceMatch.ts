@@ -11,6 +11,7 @@ export type UninvoicedMatchRow = {
     saleLineId?: string | null;
     offerId?: string | null;
     movementSourceId?: string | null;
+    inventoryPartId?: string | null;
   } | null;
 };
 
@@ -21,6 +22,7 @@ export type InvoiceSourceHint = {
   billableItemId?: string | null;
   timeEntryId?: string | null;
   partId?: string | null;
+  inventoryPartId?: string | null;
   source?: { sourceId?: string | null; saleLineId?: string | null; offerId?: string | null } | null;
 };
 
@@ -53,16 +55,35 @@ export const matchUninvoicedSources = (
   return rows.filter((row) => rowKeys(row).some((key) => wanted.has(key)));
 };
 
-const offerRows = (rows: UninvoicedMatchRow[], offerId: string) =>
-  rows.filter((row) => row.source?.offerId === offerId);
+const isSaleRow = (row: UninvoicedMatchRow) => Boolean(row.saleLineId || row.source?.saleLineId);
 
-const offerLineMatches = (row: UninvoicedMatchRow, item: InvoiceSourceHint) => {
-  if (item.type && item.type !== 'part') return false;
+const isTimeRow = (row: UninvoicedMatchRow) =>
+  Boolean(row.source?.timeEntryId) && !row.source?.stockMovementId && !row.source?.timeEntryPartId && !isSaleRow(row);
+
+const isMaterialRow = (row: UninvoicedMatchRow) =>
+  !isSaleRow(row) && Boolean(row.source?.stockMovementId || row.source?.timeEntryPartId);
+
+const samePartName = (row: UninvoicedMatchRow, item: InvoiceSourceHint) => {
   const description = String(item.description || '');
   const rowDescription = String(row.description || '');
-  const sameName = Boolean(description) && (rowDescription === description || rowDescription.startsWith(`${description} (`));
+  return Boolean(description) && (rowDescription === description || rowDescription.startsWith(`${description} (`));
+};
+
+const partRowMatches = (row: UninvoicedMatchRow, item: InvoiceSourceHint) => {
+  if (!isMaterialRow(row)) return false;
+  if (item.partId && (row.source?.timeEntryPartId === item.partId || row.source?.sourceId === item.partId)) return true;
+  if (!item.timeEntryId || row.source?.timeEntryId !== item.timeEntryId) return false;
+  if (item.inventoryPartId && row.source?.inventoryPartId) return row.source.inventoryPartId === item.inventoryPartId;
+  return samePartName(row, item);
+};
+
+const offerSaleRows = (rows: UninvoicedMatchRow[], offerId: string) =>
+  rows.filter((row) => isSaleRow(row) && row.source?.offerId === offerId);
+
+const offerPartMatches = (row: UninvoicedMatchRow, item: InvoiceSourceHint) => {
+  if (item.type !== 'part' || !isSaleRow(row)) return false;
   const sameQuantity = item.quantity == null || Number(row.quantity) === Number(item.quantity);
-  return sameName && sameQuantity;
+  return samePartName(row, item) && sameQuantity;
 };
 
 export const selectInvoiceSources = (
@@ -75,11 +96,14 @@ export const selectInvoiceSources = (
   }
 
   if (options.offerId) {
-    const candidates = offerRows(rows, options.offerId);
+    if (items.some((item) => item.type !== 'part')) {
+      return { matched: [] as UninvoicedMatchRow[], complete: false };
+    }
+    const candidates = offerSaleRows(rows, options.offerId);
     const used = new Set<string>();
     const matched: UninvoicedMatchRow[] = [];
     for (const item of items) {
-      const row = candidates.find((candidate) => !used.has(candidate.id) && offerLineMatches(candidate, item));
+      const row = candidates.find((candidate) => !used.has(candidate.id) && offerPartMatches(candidate, item));
       if (!row) return { matched: [], complete: false };
       used.add(row.id);
       matched.push(row);
@@ -87,21 +111,28 @@ export const selectInvoiceSources = (
     return { matched, complete: matched.length === items.length };
   }
 
-  const matched = matchUninvoicedSources(rows, items);
-  const complete = items.every((item) => {
+  const used = new Set<string>();
+  const matched: UninvoicedMatchRow[] = [];
+  for (const item of items) {
     if (item.partId) {
-      return rows.some(
-        (row) =>
-          row.source?.timeEntryPartId === item.partId ||
-          row.source?.sourceId === item.partId ||
-          (Boolean(item.timeEntryId) &&
-            row.source?.timeEntryId === item.timeEntryId &&
-            Boolean(row.source?.stockMovementId || row.source?.timeEntryPartId))
-      );
+      const fresh = rows.filter((row) => partRowMatches(row, item) && !used.has(row.id));
+      if (!fresh.length) return { matched: [], complete: false };
+      for (const row of fresh) {
+        used.add(row.id);
+        matched.push(row);
+      }
+      continue;
     }
     const keys = lineKeys(item);
-    if (!keys.length) return false;
-    return rows.some((row) => rowKeys(row).some((key) => keys.includes(key)));
-  });
-  return { matched: complete ? matched : [], complete };
+    if (!keys.length) return { matched: [], complete: false };
+    const row = rows.find((candidate) => {
+      if (used.has(candidate.id)) return false;
+      if (item.timeEntryId && !item.partId) return isTimeRow(candidate) && candidate.source?.timeEntryId === item.timeEntryId;
+      return rowKeys(candidate).some((key) => keys.includes(key));
+    });
+    if (!row) return { matched: [], complete: false };
+    used.add(row.id);
+    matched.push(row);
+  }
+  return { matched, complete: matched.length > 0 && items.length > 0 };
 };

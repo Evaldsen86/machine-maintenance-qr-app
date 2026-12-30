@@ -127,6 +127,8 @@ export const useInvoices = () => {
         const uninvoiced = await api<Array<{
           id: string;
           saleLineId?: string | null;
+          description?: string;
+          quantity?: number;
           source?: {
             timeEntryId?: string | null;
             sourceId?: string;
@@ -135,6 +137,7 @@ export const useInvoices = () => {
             saleLineId?: string | null;
             offerId?: string | null;
             movementSourceId?: string | null;
+            inventoryPartId?: string | null;
           };
         }>>('/billing/uninvoiced');
         const items = invoice.items || [];
@@ -143,7 +146,11 @@ export const useInvoices = () => {
           offerId: offerOnly ? invoice.offerId : undefined,
         });
         if (!selection.complete || !selection.matched.length) {
-          throw new Error('Fakturaen skal oprettes fra en godkendt fakturerbar kilde.');
+          throw new Error(
+            offerOnly
+              ? 'Tilbuddet kan kun faktureres, når hver reservedel matcher et ubrugt salg. Tilbudslinjer uden fakturerbar kilde faktureres ikke.'
+              : 'Fakturaen skal oprettes fra en godkendt fakturerbar kilde.'
+          );
         }
         const matched = selection.matched;
         const matchedSales = matched.filter((row) => row.saleLineId || row.source?.saleLineId);

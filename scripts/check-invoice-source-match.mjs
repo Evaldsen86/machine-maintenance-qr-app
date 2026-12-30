@@ -4,11 +4,16 @@ import { matchUninvoicedSources, selectInvoiceSources } from '../src/utils/invoi
 const timeId = '11111111-1111-4111-8111-111111111111';
 const submittedId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const partId = '22222222-2222-4222-8222-222222222222';
+const otherPartId = '23232323-2323-4232-8232-232323232323';
 const movementId = '33333333-3333-4333-8333-333333333333';
+const otherMovementId = '34343434-3434-4343-8343-343434343434';
 const offerId = '44444444-4444-4444-8444-444444444444';
 const saleId = '55555555-5555-4555-8555-555555555555';
 const timeItemId = '66666666-6666-4666-8666-666666666666';
 const materialItemId = '77777777-7777-4777-8777-777777777777';
+const otherMaterialItemId = '78787878-7878-4787-8787-787878787878';
+const inventoryPartId = '89898989-8989-4898-8898-898989898989';
+const otherInventoryPartId = '90909090-9090-4090-8090-909090909090';
 
 const rows = [
   {
@@ -26,6 +31,7 @@ const rows = [
       stockMovementId: movementId,
       timeEntryId: timeId,
       timeEntryPartId: null,
+      inventoryPartId,
     },
   },
   {
@@ -39,7 +45,7 @@ const rows = [
 
 const taskItems = [
   { type: 'time', timeEntryId: timeId },
-  { type: 'part', timeEntryId: timeId, partId, description: 'Filter', quantity: 2 },
+  { type: 'part', timeEntryId: timeId, partId, inventoryPartId, description: 'Filter', quantity: 2 },
 ];
 const taskMatch = matchUninvoicedSources(rows, taskItems);
 assert.deepEqual(taskMatch.map((row) => row.id).sort(), [materialItemId, timeItemId].sort());
@@ -52,6 +58,49 @@ const submittedAndApproved = selectInvoiceSources(rows, [
 ]);
 assert.equal(submittedAndApproved.complete, false);
 assert.equal(submittedAndApproved.matched.length, 0);
+
+const twoPartsOneReady = selectInvoiceSources(rows, [
+  { type: 'time', timeEntryId: timeId },
+  { type: 'part', timeEntryId: timeId, partId, inventoryPartId, description: 'Filter', quantity: 2 },
+  { type: 'part', timeEntryId: timeId, partId: otherPartId, inventoryPartId: otherInventoryPartId, description: 'Olie', quantity: 1 },
+]);
+assert.equal(twoPartsOneReady.complete, false);
+assert.equal(twoPartsOneReady.matched.length, 0);
+
+const sharedPartSource = selectInvoiceSources(rows, [
+  { type: 'part', timeEntryId: timeId, partId, inventoryPartId, description: 'Filter', quantity: 2 },
+  { type: 'part', timeEntryId: timeId, partId: otherPartId, inventoryPartId, description: 'Filter', quantity: 2 },
+]);
+assert.equal(sharedPartSource.complete, false);
+assert.equal(sharedPartSource.matched.length, 0);
+
+const twoPartsReady = selectInvoiceSources(
+  [
+    ...rows,
+    {
+      id: otherMaterialItemId,
+      quantity: 1,
+      description: 'Olie',
+      source: {
+        sourceId: otherMovementId,
+        stockMovementId: otherMovementId,
+        timeEntryId: timeId,
+        timeEntryPartId: null,
+        inventoryPartId: otherInventoryPartId,
+      },
+    },
+  ],
+  [
+    { type: 'time', timeEntryId: timeId },
+    { type: 'part', timeEntryId: timeId, partId, inventoryPartId, description: 'Filter', quantity: 2 },
+    { type: 'part', timeEntryId: timeId, partId: otherPartId, inventoryPartId: otherInventoryPartId, description: 'Olie', quantity: 1 },
+  ]
+);
+assert.equal(twoPartsReady.complete, true);
+assert.deepEqual(
+  twoPartsReady.matched.map((row) => row.id).sort(),
+  [materialItemId, otherMaterialItemId, timeItemId].sort()
+);
 
 const offerComplete = selectInvoiceSources(
   rows,
