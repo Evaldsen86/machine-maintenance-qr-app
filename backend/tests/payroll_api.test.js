@@ -271,6 +271,83 @@ describeDb("Payroll API (integration)", () => {
     expect(csv.headers["x-payroll-csv-format"]).toBe("temporary");
   });
 
+  test("a later employee rename does not change the finalized CSV or its checksum", async () => {
+    const entry = await approvedEntry(A, {
+      startTime: new Date("2026-05-08T08:00:00.000Z"),
+      durationMinutes: 60,
+      hourlyRateInternal: 245,
+    });
+    const worker = await prisma.user.findUnique({ where: { id: A.tech.id } });
+    const originalName = worker.fullName;
+    const period = await api("post", "/payroll-periods", A.admin.jwt).send({
+      periodStart: "2026-05-01",
+      periodEnd: "2026-05-31",
+    });
+    expect(period.status).toBe(201);
+    const draft = await api("post", "/payroll-exports", A.admin.jwt).send({ payrollPeriodId: period.body.data.id });
+    await api("post", `/payroll-exports/${draft.body.data.id}/lines`, A.admin.jwt).send({ timeEntryIds: [entry.id] });
+    const finalized = await api("post", `/payroll-exports/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalized.status).toBe(200);
+    const checksum = finalized.body.data.fileChecksum;
+
+    const first = await api("get", `/payroll-exports/${draft.body.data.id}/csv`, A.finance.jwt);
+    expect(first.status).toBe(200);
+    expect(first.headers["content-type"]).toMatch(/text\/csv/);
+    expect(first.headers["x-payroll-csv-format"]).toBe("temporary");
+    expect(first.text).toContain(originalName);
+    expect(first.text).toContain("2026-05-08T08:00:00.000Z");
+    expect(crypto.createHash("sha256").update(first.text, "utf8").digest("hex")).toBe(checksum);
+
+    const renamed = await api("patch", `/users/${A.tech.id}`, A.admin.jwt).send({
+      fullName: "Renamed Payroll Worker",
+    });
+    expect(renamed.status).toBe(200);
+
+    const techPatch = await api("patch", `/time-entries/${entry.id}`, A.tech.jwt).send({
+      startTime: "2026-05-08T09:30:00.000Z",
+    });
+    expect(techPatch.status).toBe(409);
+
+    const adminOverride = await api("patch", `/time-entries/${entry.id}/admin`, A.admin.jwt).send({
+      reason: "Attempt to change start time after approval",
+      startTime: "2026-05-08T09:30:00.000Z",
+    });
+    expect([200, 409]).toContain(adminOverride.status);
+    const afterOverride = await prisma.timeEntry.findUnique({ where: { id: entry.id } });
+    expect(afterOverride.startTime.toISOString()).toBe("2026-05-08T08:00:00.000Z");
+
+    const beforeStartChange = await prisma.timeEntry.findUnique({ where: { id: entry.id } });
+    await prisma.timeEntry.update({
+      where: { id: entry.id },
+      data: { startTime: new Date("2026-05-08T09:30:00.000Z") },
+    });
+    const afterStartChange = await prisma.timeEntry.findUnique({ where: { id: entry.id } });
+    expect(afterStartChange.startTime.toISOString()).toBe("2026-05-08T09:30:00.000Z");
+    expect(beforeStartChange.startTime.toISOString()).toBe("2026-05-08T08:00:00.000Z");
+
+    const second = await api("get", `/payroll-exports/${draft.body.data.id}/csv`, A.finance.jwt);
+    expect(second.status).toBe(200);
+    expect(second.text).toBe(first.text);
+    expect(second.text).toContain(originalName);
+    expect(second.text).toContain("2026-05-08T08:00:00.000Z");
+    expect(second.text).not.toContain("Renamed Payroll Worker");
+    expect(second.text).not.toContain("2026-05-08T09:30:00.000Z");
+    expect(crypto.createHash("sha256").update(second.text, "utf8").digest("hex")).toBe(checksum);
+
+    const reloaded = await api("get", `/payroll-exports/${draft.body.data.id}`, A.finance.jwt);
+    expect(reloaded.body.data.fileChecksum).toBe(checksum);
+    expect(reloaded.body.data.metadata).toBeUndefined();
+
+    await prisma.user.update({
+      where: { id: A.tech.id },
+      data: { fullName: originalName },
+    });
+    await prisma.timeEntry.update({
+      where: { id: entry.id },
+      data: { startTime: new Date("2026-05-08T08:00:00.000Z") },
+    });
+  });
+
   test("technicians, leaders and another company cannot read payroll cost amounts", async () => {
     const entry = await approvedEntry(A, {
       startTime: new Date("2026-11-03T08:00:00.000Z"),

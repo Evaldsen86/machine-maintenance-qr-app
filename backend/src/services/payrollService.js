@@ -61,7 +61,7 @@ const EXPORT_INCLUDE = {
       },
     },
     },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   },
 };
 
@@ -103,10 +103,10 @@ const serializeLine = (line, auth, extras = {}) => {
     payrollExportId: line.payrollExportId,
     timeEntryId: line.timeEntryId,
     userId: line.userId,
-    userName: extras.userName || line.timeEntry?.user?.fullName || null,
+    userName: extras.userName || line.userNameSnapshot || line.timeEntry?.user?.fullName || null,
     kind: line.kind,
     minutes: line.minutes,
-    startTime: extras.startTime || line.timeEntry?.startTime || null,
+    startTime: extras.startTime || line.startTimeSnapshot || line.timeEntry?.startTime || null,
     billingStatus: line.timeEntry?.billingStatus || extras.billingStatus || null,
     payrollStatus: line.timeEntry?.payrollStatus || extras.payrollStatus || null,
     releasedAt: line.releasedAt,
@@ -391,6 +391,11 @@ const addLines = async (auth, exportId, body, req) => {
         });
         if (reserved) throw new ApiError(409, "Time entry is already reserved or exported for payroll");
 
+        const worker = await tx.user.findFirst({
+          where: { id: entry.userId, companyId: auth.companyId, deletedAt: null },
+          select: { fullName: true },
+        });
+
         await tx.payrollExportLine.create({
           data: {
             companyId: auth.companyId,
@@ -401,6 +406,8 @@ const addLines = async (auth, exportId, body, req) => {
             minutes,
             hourlyRate: entry.hourlyRateInternal,
             lineAmount,
+            userNameSnapshot: worker?.fullName || null,
+            startTimeSnapshot: entry.startTime,
           },
         });
       }
@@ -468,21 +475,13 @@ const removeLine = async (auth, exportId, lineId, req) => {
 const csvLinesForExport = async (companyId, exportId, client = prisma) => {
   const lines = await client.payrollExportLine.findMany({
     where: { companyId, payrollExportId: exportId, releasedAt: null },
-    include: {
-      timeEntry: { select: { startTime: true, user: { select: { fullName: true } } } },
-    },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
-  const users = await client.user.findMany({
-    where: { companyId, id: { in: [...new Set(lines.map((line) => line.userId))] } },
-    select: { id: true, fullName: true },
-  });
-  const names = new Map(users.map((user) => [user.id, user.fullName]));
   return lines.map((line) => ({
     timeEntryId: line.timeEntryId,
     userId: line.userId,
-    userName: names.get(line.userId) || line.timeEntry?.user?.fullName || "",
-    startTime: line.timeEntry?.startTime ? new Date(line.timeEntry.startTime).toISOString() : "",
+    userName: line.userNameSnapshot || "",
+    startTime: line.startTimeSnapshot ? new Date(line.startTimeSnapshot).toISOString() : "",
     minutes: line.minutes,
     hourlyRate: moneyNumber(line.hourlyRate),
     lineAmount: moneyNumber(line.lineAmount),
@@ -522,6 +521,19 @@ const finalizeExport = async (auth, exportId, req) => {
       if (entry.approvalStatus !== "approved") {
         throw new ApiError(409, "Only approved time entries can be exported");
       }
+      if (!line.userNameSnapshot || !line.startTimeSnapshot) {
+        const worker = await tx.user.findFirst({
+          where: { id: entry.userId, companyId: auth.companyId, deletedAt: null },
+          select: { fullName: true },
+        });
+        await tx.payrollExportLine.update({
+          where: { id: line.id },
+          data: {
+            userNameSnapshot: line.userNameSnapshot || worker?.fullName || null,
+            startTimeSnapshot: line.startTimeSnapshot || entry.startTime,
+          },
+        });
+      }
     }
 
     const csv = buildTemporaryPayrollCsv(await csvLinesForExport(auth.companyId, exp.id, tx));
@@ -536,7 +548,7 @@ const finalizeExport = async (auth, exportId, req) => {
         fileChecksum: checksumCsv(csv),
         totalMinutes,
         totalAmount,
-        metadata: { csvFormat: "temporary" },
+        metadata: { csvFormat: "temporary", csvContent: csv },
       },
     });
 
@@ -583,11 +595,23 @@ const exportCsv = async (auth, exportId) => {
   requireExportPayroll(auth);
   if (!canReadCostRates(auth)) throw new ApiError(403, "Insufficient permission");
   const exp = await loadExport(auth.companyId, exportId);
-  const csv = buildTemporaryPayrollCsv(await csvLinesForExport(auth.companyId, exp.id));
+  const storedCsv = exp.metadata && typeof exp.metadata === "object" ? exp.metadata.csvContent : null;
+  const finalized = exp.status === "finalized" || exp.status === "sent";
+  const csv =
+    finalized && typeof storedCsv === "string" && storedCsv.length > 0
+      ? storedCsv
+      : buildTemporaryPayrollCsv(await csvLinesForExport(auth.companyId, exp.id));
+  const checksum = checksumCsv(csv);
+  if (finalized && exp.fileChecksum && checksum !== exp.fileChecksum) {
+    throw new ApiError(409, "Stored payroll CSV no longer matches the finalized checksum");
+  }
+  if (finalized && !exp.fileChecksum) {
+    throw new ApiError(409, "Finalized payroll export is missing its checksum");
+  }
   return {
     csv,
     filename: `payroll-${dateOnly(exp.periodStart)}-${dateOnly(exp.periodEnd)}-temporary.csv`,
-    checksum: checksumCsv(csv),
+    checksum: finalized ? exp.fileChecksum : checksum,
     format: "temporary",
   };
 };

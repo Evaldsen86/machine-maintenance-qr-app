@@ -1034,6 +1034,8 @@ model PayrollExportLine {
   minutes          Int
   hourlyRate       Decimal       @map("hourly_rate") @db.Decimal(12, 2)
   lineAmount       Decimal       @map("line_amount") @db.Decimal(14, 2)
+  userNameSnapshot  String?       @map("user_name_snapshot")
+  startTimeSnapshot DateTime?     @map("start_time_snapshot")
   releasedAt       DateTime?     @map("released_at")
   releasedByUserId String?       @map("released_by_user_id") @db.Uuid
   createdAt        DateTime      @default(now()) @map("created_at")
