@@ -33,18 +33,12 @@ const upsertUserWithRole = async ({ companyId, roleId, email, fullName, password
     },
   });
 
-  await prisma.userRole.upsert({
-    where: {
-      companyId_userId_roleId_permissionId: {
-        companyId,
-        userId: user.id,
-        roleId,
-        permissionId: null,
-      },
-    },
-    update: {},
-    create: { companyId, userId: user.id, roleId, permissionId: null },
-  });
+  // Prisma rejects null inside a compound unique key, so upsert cannot be used here.
+  const assignment = { companyId, userId: user.id, roleId, permissionId: null };
+  const existingAssignment = await prisma.userRole.findFirst({ where: assignment });
+  if (!existingAssignment) {
+    await prisma.userRole.create({ data: assignment });
+  }
 
   return user;
 };

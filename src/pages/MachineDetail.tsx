@@ -34,14 +34,7 @@ import Machine3DViewer from '@/components/machine/Machine3DViewer';
 import TimeTracking from '@/components/machine/TimeTracking';
 
 // Data & Hooks
-import { 
-  mockMachines, 
-  getServiceHistoryByMachineAndType, 
-  getLubricationHistoryByMachineAndType, 
-  getTasksByMachineAndType,
-  getDocumentsByMachineId,
-  getOilsByMachineId
-} from '@/data/mockData';
+import { mockMachines } from '@/data/mockData';
 import { useAuth } from '@/hooks/useAuth';
 import { useMachines } from '@/hooks/useMachines';
 import { Document, Machine, OilType, ServiceRecord, Task, LubricationRecord, EquipmentType, MaintenanceSchedule, TimeEntry, PayrollEntry } from '@/types';
@@ -52,7 +45,7 @@ const MachineDetail = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { isAuthenticated, isPublicAccess, setPublicAccess, user, hasPermission } = useAuth();
-  const { getMachine, updateTask, updateMachine } = useMachines();
+  const { getMachine, updateTask, updateMachine, deleteMachine } = useMachines();
   const [selectedEquipmentType, setSelectedEquipmentType] = useState<string>('truck');
   const [machineDocuments, setMachineDocuments] = useState<Document[]>([]);
   const [machineOils, setMachineOils] = useState<OilType[]>([]);
@@ -147,14 +140,11 @@ const MachineDetail = () => {
         setSelectedEquipmentType(machineState.equipment[0].type);
       }
 
-      const records = getServiceHistoryByMachineAndType(machineState.id, selectedEquipmentType);
-      setServiceHistoryState(records || []);
-      
-      const lubRecords = getLubricationHistoryByMachineAndType(machineState.id, selectedEquipmentType);
-      setLubricationHistoryState(lubRecords || []);
-      
-      const taskRecords = getTasksByMachineAndType(machineState.id, selectedEquipmentType);
-      setTasksState(taskRecords || []);
+      // Read from the stored machine so records added by users survive a reload.
+      const type = selectedEquipmentType || machineState.equipment?.[0]?.type;
+      setServiceHistoryState((machineState.serviceHistory || []).filter(r => r.equipmentType === type));
+      setLubricationHistoryState((machineState.lubricationHistory || []).filter(r => r.equipmentType === type));
+      setTasksState((machineState.tasks || []).filter(t => !type || t.equipmentType === type));
       
       if (machineState.maintenanceSchedules && machineState.maintenanceSchedules.length > 0) {
         setMaintenanceSchedules(machineState.maintenanceSchedules);
@@ -216,11 +206,8 @@ const MachineDetail = () => {
         });
       }
       
-      const docs = getDocumentsByMachineId(machineState.id);
-      setMachineDocuments(docs || []);
-      
-      const oils = getOilsByMachineId(machineState.id);
-      setMachineOils(oils || []);
+      setMachineDocuments(machineState.documents || []);
+      setMachineOils(machineState.oils || []);
     }
   }, [machineState?.id, selectedEquipmentType]);
   
@@ -613,7 +600,7 @@ const MachineDetail = () => {
   const confirmDeleteMachine = () => {
     if (!machineState) return;
     
-    // This will be handled by the parent component
+    deleteMachine(machineState.id);
     navigate('/dashboard');
     
     toast({

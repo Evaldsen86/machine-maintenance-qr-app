@@ -1,26 +1,26 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { Invoice } from '@/types';
 
 const STORAGE_KEY = 'invoices';
 
-export const useInvoices = () => {
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
-
-  useEffect(() => {
+const loadInvoices = (): Invoice[] => {
+  try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored) as Invoice[];
-        setInvoices(parsed);
-      } catch {
-        setInvoices([]);
-      }
-    }
-  }, []);
+    return stored ? (JSON.parse(stored) as Invoice[]) : [];
+  } catch {
+    return [];
+  }
+};
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(invoices));
-  }, [invoices]);
+// Writes go straight to storage so they survive immediate navigation and
+// several mounted hook instances cannot overwrite each other.
+export const useInvoices = () => {
+  const [invoices, setInvoices] = useState<Invoice[]>(loadInvoices);
+
+  const persist = useCallback((next: Invoice[]) => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    setInvoices(next);
+  }, []);
 
   const addInvoice = useCallback((invoice: Partial<Invoice> & Pick<Invoice, 'customerName' | 'items' | 'subtotal' | 'vat' | 'total'>) => {
     const newInvoice: Invoice = {
@@ -40,13 +40,13 @@ export const useInvoices = () => {
       id: invoice.id || `inv-${Date.now()}`,
       createdAt: invoice.createdAt || new Date().toISOString(),
     };
-    setInvoices(prev => [newInvoice, ...prev]);
+    persist([newInvoice, ...loadInvoices()]);
     return newInvoice;
-  }, []);
+  }, [persist]);
 
   const updateInvoice = useCallback((id: string, updates: Partial<Invoice>) => {
-    setInvoices(prev => prev.map(inv => inv.id === id ? { ...inv, ...updates } : inv));
-  }, []);
+    persist(loadInvoices().map(inv => inv.id === id ? { ...inv, ...updates } : inv));
+  }, [persist]);
 
   const getInvoiceById = useCallback((id: string) => {
     return invoices.find(inv => inv.id === id);

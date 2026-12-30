@@ -1,4 +1,4 @@
-const { z } = require("./common").z;
+const { z } = require("./common");
 
 const uuid = z.string().uuid();
 

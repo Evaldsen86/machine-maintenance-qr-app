@@ -14,7 +14,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
-import { machineService, type Machine } from '@/lib/supabase';
+import { isSupabaseConfigured, machineService, type Machine } from '@/lib/supabase';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -203,15 +203,21 @@ export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine }) =
         }
       }
       
-      // Save QR options to Supabase
-      await machineService.updateMachine(Number(machineId), {
-        qr_data: {
-          ...options,
-          format: options.format || 'png',
-          includeLogo: options.includeLogo || false,
-          logoSize: options.logoSize || 50,
+      // Saving QR options to legacy Supabase is best-effort and must not block the QR code.
+      if (isSupabaseConfigured && Number.isFinite(Number(machineId))) {
+        try {
+          await machineService.updateMachine(Number(machineId), {
+            qr_data: {
+              ...options,
+              format: options.format || 'png',
+              includeLogo: options.includeLogo || false,
+              logoSize: options.logoSize || 50,
+            }
+          });
+        } catch (error) {
+          console.warn('Could not save QR options to Supabase:', error);
         }
-      });
+      }
       
       setQrImage(qrDataUrl);
       setRetryCount(0);
@@ -246,6 +252,10 @@ export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine }) =
 
   useEffect(() => {
     const loadMachineData = async () => {
+      if (!isSupabaseConfigured) {
+        generateQRCode();
+        return;
+      }
       try {
         const machine = await machineService.getMachineById(machineId);
         if (machine.qr_data) {
@@ -387,7 +397,7 @@ export const MachineQRSection: React.FC<MachineQRSectionProps> = ({ machine }) =
       filename = `qr-code-${machineName.toLowerCase().replace(/\s+/g, '-')}.pdf`;
       mimeType = 'application/pdf';
     } else {
-      blob = new Blob([qrImage], { type: 'image/png' });
+      blob = await (await fetch(qrImage)).blob();
       filename = `qr-code-${machineName.toLowerCase().replace(/\s+/g, '-')}.png`;
       mimeType = 'image/png';
     }

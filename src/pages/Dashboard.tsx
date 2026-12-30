@@ -234,7 +234,7 @@ const Dashboard = () => {
                       <Truck className="h-4 w-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
-                      <div className="text-2xl font-bold">3</div>
+                      <div className="text-2xl font-bold">{machines.reduce((sum, m) => sum + (m.tasks || []).filter(t => ['awaiting-parts', 'ready-for-repair', 'pending', 'in-progress'].includes(t.status)).length, 0)}</div>
                       <p className="text-xs text-muted-foreground">
                         Planlagte serviceopgaver
                       </p>
@@ -249,9 +249,9 @@ const Dashboard = () => {
                       <Truck className="h-4 w-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
-                      <div className="text-2xl font-bold">5</div>
+                      <div className="text-2xl font-bold">{machines.filter(m => (m.serviceHistory || []).some(r => new Date(r.date).getFullYear() === new Date().getFullYear())).length}</div>
                       <p className="text-xs text-muted-foreground">
-                        Maskiner med service i 2023
+                        Maskiner med service i {new Date().getFullYear()}
                       </p>
                     </CardContent>
                   </Card>
@@ -264,7 +264,7 @@ const Dashboard = () => {
                       <MapPin className="h-4 w-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
-                      <div className="text-2xl font-bold">{[...new Set(machines.map(m => m.location).filter(Boolean))].length}</div>
+                      <div className="text-2xl font-bold">{[...new Set(machines.map(m => typeof m.location === 'string' ? m.location : m.location?.name).filter(Boolean))].length}</div>
                       <p className="text-xs text-muted-foreground">
                         Aktive placeringer
                       </p>

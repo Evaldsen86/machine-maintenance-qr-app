@@ -32,7 +32,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({ onScan }) => {
             if (result) {
               try {
                 const data = JSON.parse(result.getText());
-                onScan(data);
+                if (!data || data.id == null) throw new Error('Missing machine id');
+                onScan(String(data.id));
                 stopScanner();
               } catch (error) {
                 toast({

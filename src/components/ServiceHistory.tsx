@@ -187,7 +187,7 @@ const ServiceHistory: React.FC<ServiceHistoryProps> = ({
           
           <TabsContent value="tasks" className="space-y-4">
             <MachineTasksList 
-              machine={{ id: machineId, tasks: sortedTasks } as any}
+              machine={{ ...(machine || {}), id: machineId, name: machine?.name || machineName, tasks: sortedTasks } as any}
               onTaskUpdate={onTaskUpdate || ((task) => {
                 console.log('Task updated:', task);
               })}
