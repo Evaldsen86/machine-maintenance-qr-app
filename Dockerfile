@@ -1,29 +1,28 @@
-#
-# Frontend Dockerfile (skeleton)
-# --------------------------------
-# This builds the Vite React app and serves the compiled static files.
-#
-# Note: this assumes Vite build output goes to `dist/` (default).
-# No frontend business logic is changed.
-#
-
+# Frontend image: build the Vite SPA and serve it with Nginx.
+# Same origin as the API, so VITE_API_URL is the relative path /api/v1.
 FROM node:20-alpine AS build
 
 WORKDIR /app
 
-COPY package*.json ./
+COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
 
+ARG VITE_API_URL=/api/v1
+ENV VITE_API_URL=$VITE_API_URL
+
 RUN npm run build
 
-FROM nginx:alpine AS runtime
+FROM nginx:1.27-alpine AS runtime
 
-COPY --from=build /app/dist/ /usr/share/nginx/html/
+RUN apk add --no-cache openssl curl
 
-# Nginx already provides a SPA-friendly default config in this image,
-# but our docker/nginx.conf is mounted by docker-compose.
+COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/nginx-entrypoint.sh /docker-entrypoint.d/40-maskiina-certs.sh
+COPY --from=build /app/dist /usr/share/nginx/html
 
-EXPOSE 80
+RUN chmod +x /docker-entrypoint.d/40-maskiina-certs.sh \
+  && mkdir -p /etc/nginx/certs
 
+EXPOSE 80 443

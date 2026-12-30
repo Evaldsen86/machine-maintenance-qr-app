@@ -14,6 +14,7 @@
     "prisma:migrate:dev": "prisma migrate dev --schema ../database/prisma/schema.prisma",
     "prisma:migrate:deploy": "prisma migrate deploy --schema ../database/prisma/schema.prisma",
     "prisma:migrate:local": "node src/scripts/migrateLocal.js",
+    "prisma:migrate:compose": "node src/scripts/migrateCompose.js",
     "seed:v1": "node src/scripts/seed.js",
     "worker": "node src/jobs/worker.js",
     "worker:once": "node src/jobs/worker.js --once",

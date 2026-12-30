@@ -35,4 +35,10 @@ yarn-error.log*
 # Vercel
 .vercel
 
-.vercel
+# Local backups and generated TLS material
+backups/
+docker/certs/*.pem
+docker/certs/*.key
+docker/certs/*.crt
+.ci-db-tests.json
+.ci-unit-tests.json

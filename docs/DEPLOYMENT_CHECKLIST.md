@@ -10,14 +10,12 @@ Checklist for preparing a production-like internal deployment using:
 - Docker Compose
 
 ## Pre-deploy (infrastructure)
-- [ ] Create `backend/Dockerfile` (production build)
-- [ ] Create root frontend `Dockerfile` (build Vite output and serve static files)
-- [ ] Create `docker/nginx.conf` for:
-  - [ ] TLS termination
-  - [ ] `/api/` proxy to backend
-  - [ ] SPA routing for React (`try_files ... /index.html`)
+- [x] `backend/Dockerfile` builds the v1 API and worker image
+- [x] Root `Dockerfile` builds the Vite app and serves it with Nginx
+- [x] `docker/nginx.conf` terminates TLS, proxies `/api/` and falls back to the SPA
 - [ ] Provide TLS certs:
-  - [ ] Place them under `docker/certs/` (or update compose volume mounts)
+  - [ ] Place `fullchain.pem` and `privkey.pem` under `docker/certs/`
+  - [ ] Without those files, Compose generates a local self-signed certificate
 
 ## Configure secrets (never commit real secrets)
 - [ ] Copy `.env.example` → `.env`
@@ -41,7 +39,7 @@ Checklist for preparing a production-like internal deployment using:
 - [ ] Validate upload + download flow with one test document
 
 ## App smoke tests (after containers start)
-- [ ] Health endpoints (or implement `/health` and `/ready` later)
+- [ ] Health endpoints: `/api/v1/health` and `/api/v1/ready`
 - [ ] Login as admin
 - [ ] Create a machine
 - [ ] Generate QR code

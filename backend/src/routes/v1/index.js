@@ -1,4 +1,7 @@
 const express = require("express");
+const { prisma } = require("../../lib/prisma");
+const { asyncHandler } = require("../../middleware/asyncHandler");
+const { ApiError } = require("../../utils/apiError");
 const publicRoutes = require("./public.routes");
 const authRoutes = require("./auth.routes");
 const companyRoutes = require("./companies.routes");
@@ -18,6 +21,19 @@ const router = express.Router();
 router.get("/health", (_req, res) => {
   res.json({ success: true, message: "Phase 6A API is running" });
 });
+
+router.get(
+  "/ready",
+  asyncHandler(async (_req, res) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      await prisma.$queryRaw`SELECT 1 FROM "_prisma_migrations" LIMIT 1`;
+    } catch {
+      throw new ApiError(503, "Database is not ready");
+    }
+    res.json({ success: true, data: { database: "ok" } });
+  })
+);
 
 router.use("/public", publicRoutes);
 router.use("/auth", authRoutes);

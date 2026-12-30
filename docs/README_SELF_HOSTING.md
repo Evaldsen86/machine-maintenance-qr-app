@@ -1,59 +1,63 @@
-# Self-Hosting — Machine Maintenance QR / Maskiina.gl
+# Self-Hosting — Maskiina.gl
 
 ## Goal
-Run Maskiina.gl on your company's internal server room without paid cloud dependencies.
+Run Maskiina.gl on the company server with Docker Compose, PostgreSQL and Nginx. No Supabase or MongoDB is required for this stack.
 
-This folder contains the **deployment skeleton**. It prepares the repository structure for production deployment, but **does not change existing frontend/backend business logic**.
+## Prerequisites
+- Docker Engine and Docker Compose v2
+- A host that can publish ports 80 and 443, or alternate `HTTP_PORT` / `HTTPS_PORT` values
 
-## What you need to add later (placeholders)
-The `docker-compose.yml` references production build/runtime files that are not part of this skeleton yet:
+## Configure
+1. Copy `.env.example` to `.env`.
+2. Replace placeholder secrets. `JWT_SECRET` must be a random value of at least 32 characters. Production startup rejects `change-me` values.
+3. Set `APP_PUBLIC_URL` and `CORS_ORIGIN` to the HTTPS URL users will open.
+4. Keep `.env` out of git.
 
-1. `backend/Dockerfile`
-2. Root `Dockerfile` for the React/Vite frontend (builds `src/` and serves static assets)
-3. `docker/nginx.conf`
-4. (Optional) `docker/certs/` with TLS certs for Nginx
-
-The backend and frontend images will be wired once those files exist.
-
-## Step-by-step (skeleton)
-
-### 1. Prerequisites
-- Docker Desktop (or Docker Engine) installed on the server
-- Docker Compose v2 available (`docker compose version`)
-- Domain name / internal DNS (recommended) for HTTPS
-
-### 2. Configure environment variables
-1. Copy `.env.example` → `.env`
-2. Replace placeholder secrets (JWT_SECRET, Postgres password, MinIO keys)
-
-### 3. Run containers
-From the repository root:
+Generate secrets locally, for example:
 
 ```bash
-docker compose up -d
+openssl rand -hex 32
 ```
 
-### 4. Database initialization (later)
-This skeleton does not yet include Prisma/SQL migrations.
-When you implement the PostgreSQL schema migrations, run them against the running `postgres` service.
+## Start the stack
 
-### 5. Nginx + HTTPS (later)
-Provision TLS certs and create `docker/nginx.conf`.
-Then ensure Nginx:
-- terminates TLS
-- routes `/api/` → backend
-- serves React static content
+```bash
+docker compose up --build
+```
 
-## Storage
-`docker-compose.yml` includes **MinIO** as an optional S3-compatible storage backend.
+On startup Compose:
+1. waits for PostgreSQL
+2. runs migrations through `backend/src/scripts/migrateCompose.js`
+3. starts `backend/src/server.js`
+4. starts the job worker
+5. serves the built frontend and `/api/v1` through Nginx
 
-If you prefer local disk storage, you can set:
-- `STORAGE_TYPE=local`
-- update the backend to store uploaded files in `UPLOAD_DIR` volume
+The first Prisma migration still contains a UTF-8 BOM, so plain `prisma migrate deploy` fails on an empty database. The Compose migrate service copies the Prisma folder to a temporary directory, strips the BOM from those copies, and leaves the committed migration files unchanged. `npm run prisma:migrate:local` remains the local development path. Repairing the committed migration is task P0-2 and still needs owner approval.
+
+If `docker/certs/fullchain.pem` and `docker/certs/privkey.pem` are present, Nginx uses them. Otherwise it generates a local self-signed certificate. Camera-based QR scanning needs HTTPS.
+
+Open `https://localhost` (or the configured host). The API health check is `https://localhost/api/v1/health`. Readiness is `https://localhost/api/v1/ready`.
+
+Create the first company and administrator after the stack is healthy:
+
+```bash
+docker compose exec backend node src/scripts/seed.js
+```
+
+Set `SEED_PASSWORD` or `SEED_ADMIN_PASSWORD` in the backend environment first. The seed refuses short or placeholder passwords.
+
+## What is not published
+- PostgreSQL port 5432
+- Backend port 3000
+- Optional MinIO ports
+
+Only Nginx is reachable from the host.
+
+## Logs
+Nginx access logs redact public QR tokens in `/q/<token>` and `/api/v1/public/qr/<token>`, including the Referer header. The backend already redacts the same tokens.
 
 ## Backup and restore
-See [`docs/BACKUP_AND_RESTORE.md`](BACKUP_AND_RESTORE.md).
+See [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md).
 
-## Security posture
-See [`docs/SECURITY_CHECKLIST.md`](SECURITY_CHECKLIST.md).
-
+## Security
+See [SECURITY_CHECKLIST.md](SECURITY_CHECKLIST.md) and [DEPLOYMENT_CHECKLIST.md](DEPLOYMENT_CHECKLIST.md).

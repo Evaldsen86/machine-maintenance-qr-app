@@ -10,6 +10,8 @@ Related: [Module matrix](MODULE_READINESS_MATRIX.md) · [Invoicing](INVOICE_TRAC
 
 > **Update: sessions and roles.** Login is company-aware. Access tokens stay short-lived; a rotating refresh token in an HttpOnly cookie keeps the session alive. Logout, disable, password change and role change revoke the session on the server. Admins manage users at `/user-management` in API mode. See [DEMO_GUIDE.md](DEMO_GUIDE.md).
 
+> **Update: self-hosted foundation.** Docker Compose now starts PostgreSQL, migrations, the v1 API, the worker and Nginx. CI runs install, build and PostgreSQL tests. Local backup and restore scripts are in `scripts/`. See [README_SELF_HOSTING.md](README_SELF_HOSTING.md) and [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md).
+
 ## 1. Summary
 
 Maskiina.gl is a CMMS and operations platform for workshops and service companies, first for internal use at Saffiorfik and later for other companies. It should be self-hosted.
@@ -32,8 +34,8 @@ They meet only at login and one settings panel. The prototype is suitable for a 
 | Schema and migrations | `database/prisma/` | 29 models, 3 migrations |
 | Legacy Express + MongoDB | `backend/server.js` and siblings | Only under `start:legacy`; unused by UI |
 | Legacy Supabase | `src/lib/supabase.ts`, `supabase/` | One live call site |
-| Docker / nginx | `docker-compose.yml`, `Dockerfile`, `backend/Dockerfile`, `docker/nginx.conf` | Skeleton, not functional |
-| CI | `.github/workflows/deploy.yml` | Vercel only, no tests |
+| Docker / nginx | `docker-compose.yml`, `Dockerfile`, `backend/Dockerfile`, `docker/nginx.conf` | Self-hosted stack: migrations, API, worker, SPA, health checks |
+| CI | `.github/workflows/ci.yml` | Install, build, unit tests and PostgreSQL tests. Skipped DB tests fail CI |
 
 History: prototype 2025–2026; audit and architecture decision June 2026; Phase 6A and time pilot July 2026; email outbox August 2026. Phase numbering differs between `ROADMAP.md`, `ARCHITECTURE_DECISION.md` and `AUDIT_REPORT.md`.
 
@@ -72,7 +74,7 @@ To connect the UI, set `VITE_API_URL=http://localhost:3000/api/v1` and run `npm 
 
 ### Docker
 
-Docker was not installed in the review environment, so these findings come from reading the files. The backend image now targets the v1 server and includes the Prisma schema (unverified); nginx serves its default page and strips `/api`; there is no TLS listener; `VITE_API_URL` is passed at runtime although Vite needs it at build time; database ports are published. After P0-5: `docker compose config && docker compose up --build && docker compose logs -f backend`.
+Copy `.env.example` to `.env`, replace the placeholder secrets, then run `docker compose up --build`. Nginx serves the SPA over HTTPS and proxies `/api/v1` to the backend. The database port is not published. Until P0-2 is approved, Compose applies migrations through `prisma:migrate:compose`, which uses a temporary BOM-stripped copy and does not rewrite the committed migration. Details: [README_SELF_HOSTING.md](README_SELF_HOSTING.md).
 
 ## 4. Verification results
 
