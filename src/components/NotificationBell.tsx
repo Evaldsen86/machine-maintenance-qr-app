@@ -55,7 +55,7 @@ const NotificationBell = () => {
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-96 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto p-0">
+      <PopoverContent align="end" className="notification-bell-panel max-h-96 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto p-0">
         <p className="border-b px-4 py-3 text-sm font-semibold">Beskeder</p>
         {error && <p className="px-4 py-3 text-sm text-destructive">Beskederne kunne ikke hentes.</p>}
         {!error && inbox.items.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">Ingen beskeder.</p>}

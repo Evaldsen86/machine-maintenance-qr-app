@@ -165,3 +165,8 @@
 [role="dialog"][data-state="open"].fixed {
   overflow-y: auto !important;
 }
+
+/* The bell is a dialog popover, so the rule above would otherwise stop it scrolling. */
+.notification-bell-panel[data-state="open"] {
+  overflow-y: auto !important;
+}
