@@ -39,8 +39,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { canRegisterTime as demoCanRegisterTime, canAccessInventory as demoCanAccessInventory, canAccessInvoices as demoCanAccessInvoices } from '@/utils/rolePermissions';
 import { isDemoMode } from '@/lib/appMode';
 
-// Prototype modules are only reachable in local demo mode.
-const canRegisterTime = (role?: string) => isDemoMode && demoCanRegisterTime(role);
+// Inventory/invoices stay demo-only; time registration is available in API mode too.
+const canRegisterTime = (role?: string) => demoCanRegisterTime(role);
 const canAccessInventory = (role?: string) => isDemoMode && demoCanAccessInventory(role);
 const canAccessInvoices = (role?: string) => isDemoMode && demoCanAccessInvoices(role);
 import { useIsMobile } from '@/hooks/use-mobile';
