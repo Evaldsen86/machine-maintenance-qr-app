@@ -1,6 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { InventoryPart, InventorySaleLine } from '@/types';
+import { InventoryMovement, InventoryPart, InventorySaleLine } from '@/types';
 import * as invDb from '@/lib/inventoryDb';
+import { isApiConfigured } from '@/lib/apiClient';
+import { api } from '@/lib/publicQr';
+import { toast } from '@/components/ui/use-toast';
+import { useAuth } from '@/hooks/useAuth';
 
 const STORAGE_KEY = 'inventory_parts';
 const SALES_KEY = 'inventory_sale_lines';
@@ -15,15 +19,52 @@ export type InventorySaleMeta = {
 };
 
 export const useInventory = () => {
+  const apiMode = isApiConfigured();
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const [parts, setParts] = useState<InventoryPart[]>([]);
   const [saleLines, setSaleLines] = useState<InventorySaleLine[]>([]);
+  const [movements, setMovements] = useState<InventoryMovement[]>([]);
   const [useIndexedDb, setUseIndexedDb] = useState(false);
 
   const persistSalesLs = useCallback((lines: InventorySaleLine[]) => {
     localStorage.setItem(SALES_KEY, JSON.stringify(lines));
   }, []);
 
+  const reloadFromApi = useCallback(async () => {
+    const [nextParts, nextSales, nextMovements] = await Promise.all([
+      api<InventoryPart[]>('/inventory'),
+      api<InventorySaleLine[]>('/inventory/sale-lines'),
+      api<InventoryMovement[]>('/inventory/movements'),
+    ]);
+    setParts(nextParts);
+    setSaleLines(nextSales.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)));
+    setMovements(nextMovements);
+  }, []);
+
   useEffect(() => {
+    if (apiMode) {
+      if (authLoading) return;
+      if (!isAuthenticated) {
+        setParts([]);
+        setSaleLines([]);
+        setMovements([]);
+        return;
+      }
+      let cancelled = false;
+      reloadFromApi().catch(() => {
+        if (!cancelled) {
+          toast({
+            variant: 'destructive',
+            title: 'Lageret kunne ikke hentes',
+            description: 'Prøv igen om et øjeblik.',
+          });
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     let cancelled = false;
     const load = async () => {
       try {
@@ -79,7 +120,7 @@ export const useInventory = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [apiMode, authLoading, isAuthenticated, reloadFromApi]);
 
   const persistPart = useCallback(async (part: InventoryPart) => {
     if (useIndexedDb) {
@@ -95,7 +136,12 @@ export const useInventory = () => {
     }
   }, [useIndexedDb]);
 
-  const addPart = useCallback((part: Omit<InventoryPart, 'id'>) => {
+  const addPart = useCallback(async (part: Omit<InventoryPart, 'id'>) => {
+    if (apiMode) {
+      const created = await api<InventoryPart>('/inventory', 'POST', part);
+      await reloadFromApi();
+      return created;
+    }
     const newPart: InventoryPart = {
       ...part,
       id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
@@ -107,9 +153,14 @@ export const useInventory = () => {
     });
     if (useIndexedDb) invDb.putPart(newPart);
     return newPart;
-  }, [useIndexedDb]);
+  }, [apiMode, reloadFromApi, useIndexedDb]);
 
-  const updatePart = useCallback((id: string, updates: Partial<InventoryPart>) => {
+  const updatePart = useCallback(async (id: string, updates: Partial<InventoryPart>) => {
+    if (apiMode) {
+      await api<InventoryPart>(`/inventory/${id}`, 'PATCH', updates);
+      await reloadFromApi();
+      return;
+    }
     setParts(prev => {
       const next = prev.map(p => p.id === id ? { ...p, ...updates } : p);
       if (!useIndexedDb) localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -119,16 +170,21 @@ export const useInventory = () => {
       }
       return next;
     });
-  }, [useIndexedDb]);
+  }, [apiMode, reloadFromApi, useIndexedDb]);
 
-  const deletePart = useCallback((id: string) => {
+  const deletePart = useCallback(async (id: string) => {
+    if (apiMode) {
+      await api(`/inventory/${id}`, 'DELETE');
+      await reloadFromApi();
+      return;
+    }
     setParts(prev => {
       const next = prev.filter(p => p.id !== id);
       if (!useIndexedDb) localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       if (useIndexedDb) invDb.deletePart(id);
       return next;
     });
-  }, [useIndexedDb]);
+  }, [apiMode, reloadFromApi, useIndexedDb]);
 
   const getPartById = useCallback((id: string) => {
     return parts.find(p => p.id === id);
@@ -173,6 +229,13 @@ export const useInventory = () => {
   );
 
   const importBatch = useCallback(async (newParts: InventoryPart[]) => {
+    if (apiMode) {
+      await api<InventoryPart[]>('/inventory/import', 'POST', {
+        parts: newParts.map(({ id: _id, ...rest }) => rest),
+      });
+      await reloadFromApi();
+      return;
+    }
     // Once IndexedDB has parts it becomes the source, so carry existing local parts over.
     if ((await invDb.getPartsCount()) === 0) {
       try {
@@ -208,25 +271,39 @@ export const useInventory = () => {
       const recent = await invDb.getAllParts(500);
       setParts(recent);
     }
-  }, []);
+  }, [apiMode, reloadFromApi]);
 
   const refreshFromDb = useCallback(async () => {
+    if (apiMode) {
+      await reloadFromApi();
+      return;
+    }
     const all = await invDb.getAllParts(5000);
     if (all.length === 0 && !useIndexedDb) return;
     setParts(all);
     const sales = await invDb.getAllSaleLines();
     setSaleLines(sales.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)));
     if (all.length > 0) setUseIndexedDb(true);
-  }, [useIndexedDb]);
+  }, [apiMode, reloadFromApi, useIndexedDb]);
 
   const searchPartsInDb = useCallback(async (query: string) => {
+    if (apiMode) {
+      const results = await api<InventoryPart[]>(`/inventory?q=${encodeURIComponent(query)}`);
+      setParts(results);
+      return;
+    }
     const results = await invDb.searchParts(query, 200);
     setParts(results);
-  }, []);
+  }, [apiMode]);
 
   const decreaseQuantity = useCallback(
     async (inventoryPartId: string, amount: number, sale?: InventorySaleMeta) => {
       if (amount <= 0) return;
+      if (apiMode) {
+        await api(`/inventory/${inventoryPartId}/consume`, 'POST', { quantity: amount, sale });
+        await reloadFromApi();
+        return;
+      }
       if (useIndexedDb) {
         const part = await invDb.getPartById(inventoryPartId);
         if (!part) return;
@@ -243,13 +320,18 @@ export const useInventory = () => {
         if (sale) await recordSaleLine(part, amount, sale);
       }
     },
-    [useIndexedDb, parts, updatePart, recordSaleLine]
+    [apiMode, reloadFromApi, useIndexedDb, parts, updatePart, recordSaleLine]
   );
 
   /** Positiv delta trækker fra lager; negativ delta lægger tilbage. */
   const changeQuantity = useCallback(
     async (inventoryPartId: string, delta: number) => {
       if (delta === 0) return;
+      if (apiMode) {
+        await api(`/inventory/${inventoryPartId}/change`, 'POST', { delta });
+        await reloadFromApi();
+        return;
+      }
       if (delta > 0) {
         await decreaseQuantity(inventoryPartId, delta);
         return;
@@ -267,12 +349,19 @@ export const useInventory = () => {
         updatePart(inventoryPartId, { quantity: part.quantity + amount });
       }
     },
-    [useIndexedDb, parts, updatePart, decreaseQuantity]
+    [apiMode, reloadFromApi, useIndexedDb, parts, updatePart, decreaseQuantity]
   );
+
+  const reservePart = useCallback(async (inventoryPartId: string, quantity: number) => {
+    if (!apiMode) return;
+    await api(`/inventory/${inventoryPartId}/reservations`, 'POST', { quantity });
+    await reloadFromApi();
+  }, [apiMode, reloadFromApi]);
 
   return {
     parts,
     saleLines,
+    movements,
     setParts,
     addPart,
     updatePart,
@@ -285,6 +374,8 @@ export const useInventory = () => {
     searchPartsInDb,
     decreaseQuantity,
     changeQuantity,
+    reservePart,
     useIndexedDb,
+    persistPart,
   };
 };

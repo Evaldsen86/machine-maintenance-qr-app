@@ -37,6 +37,10 @@ export interface Capabilities {
   readCostRates?: boolean;
   readSalesRates?: boolean;
   exportPayroll?: boolean;
+  readInventory?: boolean;
+  manageInventory?: boolean;
+  consumeInventory?: boolean;
+  readInventoryCost?: boolean;
 }
 
 export interface Location {
@@ -447,6 +451,8 @@ export interface InventoryPart {
   name: string;
   partNumber: string;
   quantity: number;
+  quantityReserved?: number;
+  availableQuantity?: number;
   minQuantity: number;
   unit: string;
   /** Salgspris pr. enhed (hvad kunden betaler / bruges i tilbud) */
@@ -476,6 +482,18 @@ export interface InventorySaleLine {
   locationSnapshot?: string;
   source: 'offer' | 'direct';
   offerId?: string;
+}
+
+export interface InventoryMovement {
+  id: string;
+  inventoryPartId: string;
+  type: string;
+  quantityDelta: number;
+  quantityAfter: number;
+  sourceType?: string;
+  sourceId?: string;
+  note?: string;
+  occurredAt: string;
 }
 
 // E-Learning Types

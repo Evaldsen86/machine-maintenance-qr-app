@@ -46,6 +46,7 @@ const Inventory: React.FC = () => {
   const {
     parts,
     saleLines,
+    movements,
     addPart,
     updatePart,
     deletePart,
@@ -54,6 +55,7 @@ const Inventory: React.FC = () => {
     refreshFromDb,
     searchPartsInDb,
     decreaseQuantity,
+    reservePart,
     useIndexedDb,
   } = useInventory();
   const { machines } = useMachines();
@@ -72,6 +74,8 @@ const Inventory: React.FC = () => {
   const [selectedMachineIds, setSelectedMachineIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('__all__');
+  const [reservePartId, setReservePartId] = useState('');
+  const [reserveQuantity, setReserveQuantity] = useState('1');
   useEffect(() => {
     if (!useIndexedDb) return;
     if (searchQuery.trim().length >= 2) {
@@ -117,7 +121,7 @@ const Inventory: React.FC = () => {
     setShowDialog(true);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!name.trim() || !partNumber.trim()) {
       toast({
         variant: "destructive",
@@ -141,22 +145,59 @@ const Inventory: React.FC = () => {
       machineIds: selectedMachineIds,
     };
 
-    if (editingPart) {
-      updatePart(editingPart.id, partData);
-      toast({ title: "Reservedel opdateret", description: `${name} er opdateret.` });
-    } else {
-      addPart(partData);
-      toast({ title: "Reservedel tilføjet", description: `${name} er tilføjet til lageret.` });
+    try {
+      if (editingPart) {
+        await updatePart(editingPart.id, partData);
+        toast({ title: "Reservedel opdateret", description: `${name} er opdateret.` });
+      } else {
+        await addPart(partData);
+        toast({ title: "Reservedel tilføjet", description: `${name} er tilføjet til lageret.` });
+      }
+      setShowDialog(false);
+      resetForm();
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Lageret blev ikke gemt",
+        description: error instanceof Error ? error.message : "Serveren gemte ikke reservedelen.",
+      });
     }
-
-    setShowDialog(false);
-    resetForm();
   };
 
-  const handleDelete = (part: InventoryPart) => {
+  const handleDelete = async (part: InventoryPart) => {
     if (window.confirm(`Er du sikker på at du vil slette ${part.name}?`)) {
-      deletePart(part.id);
-      toast({ title: "Reservedel slettet", description: `${part.name} er fjernet.` });
+      try {
+        await deletePart(part.id);
+        toast({ title: "Reservedel slettet", description: `${part.name} er fjernet.` });
+      } catch (error) {
+        toast({
+          variant: "destructive",
+          title: "Reservedelen blev ikke slettet",
+          description: error instanceof Error ? error.message : "Serveren slettede ikke reservedelen.",
+        });
+      }
+    }
+  };
+
+  const handleReserve = async () => {
+    const quantity = Number(String(reserveQuantity).replace(',', '.'));
+    if (!reservePartId || !Number.isFinite(quantity) || quantity <= 0) {
+      toast({
+        variant: "destructive",
+        title: "Ugyldig reservation",
+        description: "Vælg en reservedel og et antal større end 0.",
+      });
+      return;
+    }
+    try {
+      await reservePart(reservePartId, quantity);
+      toast({ title: "Reservation gemt", description: "Den tilgængelige beholdning er reduceret." });
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Reservationen blev ikke gemt",
+        description: error instanceof Error ? error.message : "Serveren gemte ikke reservationen.",
+      });
     }
   };
 
@@ -216,6 +257,7 @@ const Inventory: React.FC = () => {
             <TabsTrigger value="direct-sales">Direkte salg</TabsTrigger>
             <TabsTrigger value="sales">Salg</TabsTrigger>
             <TabsTrigger value="stocktake">Optælling</TabsTrigger>
+            <TabsTrigger value="movements">Bevægelser</TabsTrigger>
             <TabsTrigger value="import">
               <Upload className="h-4 w-4 mr-2" />
               Import
@@ -362,6 +404,8 @@ const Inventory: React.FC = () => {
                     <th className="text-left p-3 font-medium">Navn</th>
                     <th className="text-left p-3 font-medium">Artikelnr.</th>
                     <th className="text-right p-3 font-medium">Beholdn.</th>
+                    <th className="text-right p-3 font-medium">Reserveret</th>
+                    <th className="text-right p-3 font-medium">Tilgængelig</th>
                     <th className="text-right p-3 font-medium">Min.</th>
                     <th className="text-left p-3 font-medium">Enhed</th>
                     <th className="text-right p-3 font-medium">Indkøb</th>
@@ -376,7 +420,7 @@ const Inventory: React.FC = () => {
                 <tbody>
                   {filteredParts.length === 0 ? (
                     <tr>
-                      <td colSpan={14} className="p-8 text-center text-muted-foreground">
+                      <td colSpan={16} className="p-8 text-center text-muted-foreground">
                         Ingen reservedele. Tilføj den første.
                       </td>
                     </tr>
@@ -392,6 +436,8 @@ const Inventory: React.FC = () => {
                             {part.quantity}
                           </span>
                         </td>
+                        <td className="p-3 text-right">{part.quantityReserved ?? 0}</td>
+                        <td className="p-3 text-right">{part.availableQuantity ?? part.quantity}</td>
                         <td className="p-3 text-right">{part.minQuantity}</td>
                         <td className="p-3">{part.unit || 'stk'}</td>
                         <td className="p-3 text-right tabular-nums">{formatCurrency(getPurchasePrice(part))}</td>
@@ -441,8 +487,77 @@ const Inventory: React.FC = () => {
           <TabsContent value="stocktake" className="mt-6">
             <InventoryStocktake
               parts={parts}
-              onApplyCount={(id, newQuantity) => updatePart(id, { quantity: newQuantity })}
+              onApplyCount={(id, newQuantity) => { void updatePart(id, { quantity: newQuantity }); }}
             />
+          </TabsContent>
+          <TabsContent value="movements" className="mt-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>Bevægelser</CardTitle>
+                <CardDescription>Hver mængdeændring skriver en lagerbevægelse.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">Reservedel</label>
+                    <Select value={reservePartId} onValueChange={setReservePartId}>
+                      <SelectTrigger className="w-full sm:w-[260px]">
+                        <SelectValue placeholder="Vælg reservedel" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {parts.map(part => (
+                          <SelectItem key={part.id} value={part.id}>{part.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">Antal at reservere</label>
+                    <Input value={reserveQuantity} onChange={(e) => setReserveQuantity(e.target.value)} />
+                  </div>
+                  <Button type="button" onClick={handleReserve}>Reserver</Button>
+                </div>
+                <div className="rounded-lg border overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/50">
+                      <tr>
+                        <th className="text-left p-3 font-medium">Tid</th>
+                        <th className="text-left p-3 font-medium">Reservedel</th>
+                        <th className="text-left p-3 font-medium">Type</th>
+                        <th className="text-right p-3 font-medium">Ændring</th>
+                        <th className="text-right p-3 font-medium">Efter</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(movements || []).length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="p-8 text-center text-muted-foreground">Ingen bevægelser endnu.</td>
+                        </tr>
+                      ) : (
+                        (movements || []).map(movement => {
+                          const part = parts.find(p => p.id === movement.inventoryPartId);
+                          const typeLabel =
+                            movement.type === 'receipt' ? 'Modtagelse'
+                            : movement.type === 'consumption' ? 'Forbrug'
+                            : movement.type === 'return' ? 'Retur'
+                            : movement.type === 'adjustment' ? 'Regulering'
+                            : movement.type;
+                          return (
+                            <tr key={movement.id} className="border-t">
+                              <td className="p-3">{new Date(movement.occurredAt).toLocaleString('da-DK')}</td>
+                              <td className="p-3">{part?.name || movement.inventoryPartId}</td>
+                              <td className="p-3">{typeLabel}</td>
+                              <td className="p-3 text-right">{movement.quantityDelta}</td>
+                              <td className="p-3 text-right">{movement.quantityAfter}</td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
           </TabsContent>
         </Tabs>
       </main>

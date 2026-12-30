@@ -39,15 +39,14 @@ import {
 import { useAuth } from '@/hooks/useAuth';
 import { canRegisterTime as demoCanRegisterTime, canAccessInventory as demoCanAccessInventory, canAccessInvoices as demoCanAccessInvoices } from '@/utils/rolePermissions';
 import { isDemoMode } from '@/lib/appMode';
-
-// Inventory/invoices stay demo-only; time registration is available in API mode too.
-const canRegisterTime = (role?: string) => demoCanRegisterTime(role);
-const canAccessInventory = (role?: string) => isDemoMode && demoCanAccessInventory(role);
-const canAccessInvoices = (role?: string) => isDemoMode && demoCanAccessInvoices(role);
 import { useIsMobile } from '@/hooks/use-mobile';
 import QRScanner from './QRScanner';
 import NotificationBell from './NotificationBell';
 import { isApiConfigured } from '@/lib/apiClient';
+
+// Invoices stay demo-only; time registration and inventory are available in API mode too.
+const canRegisterTime = (role?: string) => demoCanRegisterTime(role);
+const canAccessInvoices = (role?: string) => isDemoMode && demoCanAccessInvoices(role);
 
 const Navbar: React.FC = () => {
   const { user, logout, isAuthenticated, canManageUsers } = useAuth();
@@ -59,6 +58,10 @@ const Navbar: React.FC = () => {
   const serverMode = isApiConfigured();
   const canOpenAutomation = serverMode && isAuthenticated && Boolean(user?.capabilities?.readAutomation);
   const canOpenPayroll = serverMode && isAuthenticated && Boolean(user?.capabilities?.exportPayroll);
+  const canAccessInventory = (role?: string) =>
+    serverMode
+      ? Boolean(user?.capabilities?.manageInventory)
+      : isDemoMode && demoCanAccessInventory(role);
   const canOpenUsers = isAuthenticated && (isDemoMode ? canManageUsers() : Boolean(user?.capabilities?.manageUsers) || user?.role === 'admin');
   const homeLabel = 'Dashboard';
 

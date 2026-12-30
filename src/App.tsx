@@ -122,6 +122,11 @@ const ServerRoutes = () => {
           <Payroll />
         </RoleRoute>
       } />
+      <Route path="/inventory" element={
+        <RoleRoute allowed={Boolean(user?.capabilities?.manageInventory) || hasPermission('lagermand')}>
+          <Inventory />
+        </RoleRoute>
+      } />
       <Route path="*" element={<ProtectedRoute><Navigate to="/dashboard" replace /></ProtectedRoute>} />
     </Routes>
   );
