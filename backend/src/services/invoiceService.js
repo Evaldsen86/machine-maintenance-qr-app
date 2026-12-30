@@ -119,13 +119,6 @@ const lockItems = async (tx, companyId, ids) => {
   }
 };
 
-const lockOpenCheckRows = async (tx, companyId, rows) => {
-  await lockTimeEntries(tx, companyId, rows.timeEntryIds);
-  await lockTimeEntryParts(tx, companyId, rows.partIds);
-  await lockSaleLines(tx, companyId, rows.saleLineIds);
-  await lockItems(tx, companyId, rows.billableItemIds);
-};
-
 const nextInvoiceNumber = async (tx, companyId, scope, prefix) => {
   await tx.$executeRaw`
     INSERT INTO number_sequences (id, company_id, scope, prefix, next_value, padding, created_at, updated_at)
@@ -922,6 +915,86 @@ const lockTimeEntryClosure = async (tx, companyId, timeEntryId) => {
   );
 };
 
+const collectItemLockRows = async (tx, companyId, itemIds) => {
+  const rows = { timeEntryIds: [], partIds: [], saleLineIds: [], billableItemIds: [...itemIds] };
+  const items = itemIds.length
+    ? await tx.billableItem.findMany({
+        where: { companyId, id: { in: itemIds } },
+        include: { timeEntryPart: true, stockMovement: true },
+      })
+    : [];
+  for (const item of items) {
+    if (item.timeEntryId) rows.timeEntryIds.push(item.timeEntryId);
+    if (item.timeEntryPartId) {
+      rows.partIds.push(item.timeEntryPartId);
+      const part =
+        item.timeEntryPart?.id === item.timeEntryPartId
+          ? item.timeEntryPart
+          : await tx.timeEntryPart.findFirst({ where: { id: item.timeEntryPartId, companyId } });
+      if (part?.timeEntryId) rows.timeEntryIds.push(part.timeEntryId);
+    }
+    if (item.stockMovement?.sourceType === "time_entry" && item.stockMovement.sourceId) {
+      rows.timeEntryIds.push(item.stockMovement.sourceId);
+    }
+    if (item.stockMovementId) {
+      const sale = await tx.inventorySaleLine.findFirst({
+        where: { companyId, stockMovementId: item.stockMovementId },
+        select: { id: true },
+      });
+      if (sale) rows.saleLineIds.push(sale.id);
+    }
+  }
+  return rows;
+};
+
+const lockFinalizeRows = async (tx, companyId, invoice) => {
+  const itemIds = invoice.lines.flatMap((line) => line.allocations.map((row) => row.billableItemId));
+  if (invoice.kind === "credit_note" && invoice.creditsInvoiceId) {
+    const creditedLineIds = invoice.lines.map((line) => line.creditsInvoiceLineId).filter(Boolean);
+    const originalLines = await tx.invoiceLine.findMany({
+      where: { companyId, invoiceId: invoice.creditsInvoiceId, id: { in: creditedLineIds } },
+      include: { allocations: true },
+    });
+    for (const line of originalLines) {
+      for (const allocation of line.allocations) itemIds.push(allocation.billableItemId);
+    }
+  }
+  const discovered = await collectItemLockRows(tx, companyId, itemIds);
+  if (invoice.kind === "credit_note") {
+    const extras = discovered.timeEntryIds.length
+      ? await tx.billableItem.findMany({
+          where: {
+            companyId,
+            timeEntryId: { in: sortedIds(discovered.timeEntryIds) },
+            adjustmentId: { not: null },
+            voidedAt: null,
+          },
+          select: { id: true },
+        })
+      : [];
+    for (const extra of extras) discovered.billableItemIds.push(extra.id);
+  }
+  const withExtras = await collectItemLockRows(tx, companyId, discovered.billableItemIds);
+  await lockTimeEntries(tx, companyId, [...discovered.timeEntryIds, ...withExtras.timeEntryIds]);
+  await lockTimeEntryParts(tx, companyId, [...discovered.partIds, ...withExtras.partIds]);
+  await lockSaleLines(tx, companyId, [...discovered.saleLineIds, ...withExtras.saleLineIds]);
+  const itemIdsToLock = [...withExtras.billableItemIds];
+  if (invoice.kind === "credit_note" && withExtras.timeEntryIds.length) {
+    const extras = await tx.billableItem.findMany({
+      where: {
+        companyId,
+        timeEntryId: { in: sortedIds(withExtras.timeEntryIds) },
+        adjustmentId: { not: null },
+        voidedAt: null,
+      },
+      select: { id: true },
+    });
+    for (const extra of extras) itemIdsToLock.push(extra.id);
+  }
+  await lockItems(tx, companyId, itemIdsToLock);
+  return itemIdsToLock;
+};
+
 const lockOpenUninvoicedSource = async (tx, companyId, sourceId) => {
   const discovered = await collectOpenCheckRows(tx, companyId, sourceId);
   await lockTimeEntries(tx, companyId, discovered.timeEntryIds);
@@ -1363,8 +1436,7 @@ const finalizeInvoice = async (auth, id, req) => {
     if (!isDraftStatus(invoice.status)) throw new ApiError(409, "Invoice is already finalized");
     if (!invoice.lines.length) throw new ApiError(409, "An invoice needs at least one line");
 
-    const itemIds = invoice.lines.flatMap((line) => line.allocations.map((row) => row.billableItemId));
-    await lockItems(tx, auth.companyId, itemIds);
+    await lockFinalizeRows(tx, auth.companyId, invoice);
     if (invoice.kind !== "credit_note") {
       for (const line of invoice.lines) {
         for (const allocation of line.allocations) {
@@ -1468,7 +1540,7 @@ const finalizeInvoice = async (auth, id, req) => {
       ...auditCtx(req),
     });
     return id;
-  });
+  }, { timeout: 20000 });
   return serializeInvoice(await loadInvoice(auth.companyId, finalizedId), auth);
 };
 

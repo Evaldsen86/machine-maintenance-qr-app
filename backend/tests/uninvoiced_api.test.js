@@ -297,7 +297,10 @@ describeDb("Uninvoiced overview and reminders (integration)", () => {
 
   const reserveWhileLocked = async (item, hold) =>
     closeWhileLocked(
-      (tx) => tx.$queryRaw`SELECT id FROM billable_items WHERE id = ${item.id}::uuid AND company_id = ${A.company.id}::uuid FOR UPDATE`,
+      (tx) =>
+        item.source?.timeEntryId
+          ? tx.$queryRaw`SELECT id FROM time_entries WHERE id = ${item.source.timeEntryId}::uuid AND company_id = ${A.company.id}::uuid FOR UPDATE`
+          : tx.$queryRaw`SELECT id FROM billable_items WHERE id = ${item.id}::uuid AND company_id = ${A.company.id}::uuid FOR UPDATE`,
       async (tx) => {
         const invoice = await tx.invoice.create({
           data: {
@@ -563,6 +566,70 @@ describeDb("Uninvoiced overview and reminders (integration)", () => {
       await overrideHolder;
     }
     expect((await overridePending).status).toBe(200);
+  });
+
+  const finalizeWhileHoldingTimeEntry = async (entryId, itemId, finalize) => {
+    let release;
+    const released = new Promise((resolve) => {
+      release = resolve;
+    });
+    let locked;
+    const lockedReady = new Promise((resolve) => {
+      locked = resolve;
+    });
+    const holder = prisma.$transaction(
+      async (tx) => {
+        const [{ pid }] = await tx.$queryRaw`SELECT pg_backend_pid()::int AS pid`;
+        await tx.$queryRaw`SELECT id FROM time_entries WHERE id = ${entryId}::uuid AND company_id = ${A.company.id}::uuid FOR UPDATE`;
+        locked(pid);
+        await released;
+        await tx.$queryRaw`SELECT id FROM billable_items WHERE id = ${itemId}::uuid AND company_id = ${A.company.id}::uuid FOR UPDATE`;
+      },
+      { timeout: 20000 }
+    );
+    const holderPid = await lockedReady;
+    const pending = Promise.resolve().then(finalize);
+    try {
+      await waitUntilBlockedBy(holderPid);
+    } finally {
+      release();
+      await holder;
+    }
+    return pending;
+  };
+
+  test("invoice finalize waits for the time-entry lock before the billable item", async () => {
+    const entry = await approvedEntry(A, { description: "Fiktiv kilde til fakturalås" });
+    const overview = await api("get", "/billing/uninvoiced-overview", A.admin.jwt).expect(200);
+    const item = overview.body.data.items.find((row) => row.source?.timeEntryId === entry.id);
+    expect(item).toBeTruthy();
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    expect(draft.status).toBe(201);
+
+    const finalized = await finalizeWhileHoldingTimeEntry(entry.id, item.id, () =>
+      api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({})
+    );
+    expect(finalized.status).toBe(200);
+    const stored = await prisma.timeEntry.findFirst({ where: { id: entry.id, companyId: A.company.id } });
+    expect(stored.billingStatus).toBe("billed");
+  });
+
+  test("credit-note finalize waits for the time-entry lock before the billable item", async () => {
+    const entry = await approvedEntry(A, { description: "Fiktiv kilde til kreditlås" });
+    const overview = await api("get", "/billing/uninvoiced-overview", A.admin.jwt).expect(200);
+    const item = overview.body.data.items.find((row) => row.source?.timeEntryId === entry.id);
+    expect(item).toBeTruthy();
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    expect(draft.status).toBe(201);
+    const finalized = await api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalized.status).toBe(200);
+    const credit = await api("post", `/invoices/${draft.body.data.id}/credit-notes`, A.admin.jwt).send({});
+    expect(credit.status).toBe(201);
+
+    const credited = await finalizeWhileHoldingTimeEntry(entry.id, item.id, () =>
+      api("post", `/invoices/${credit.body.data.id}/finalize`, A.admin.jwt).send({})
+    );
+    expect(credited.status).toBe(200);
   });
 
   test("a source invoiced before a reminder is due does not get that reminder", async () => {
