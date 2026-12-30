@@ -210,6 +210,7 @@ model Company {
   numberSequences   NumberSequence[]
   timeEntries       TimeEntry[]
   timeEntryParts    TimeEntryPart[]
+  payrollPeriods    PayrollPeriod[]
   payrollExports    PayrollExport[]
   payrollExportLines PayrollExportLine[]
   invoices          Invoice[]
@@ -972,14 +973,36 @@ model TimeEntryPart {
   @@map("time_entry_parts")
 }
 
+model PayrollPeriod {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId    String    @map("company_id") @db.Uuid
+  periodStart  DateTime  @map("period_start") @db.Date
+  periodEnd    DateTime  @map("period_end") @db.Date
+  status       String    @default("open")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  company      Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  exports      PayrollExport[]
+
+  @@index([companyId, periodStart, periodEnd])
+  @@index([companyId, status])
+  @@index([companyId, deletedAt])
+  @@map("payroll_periods")
+}
+
 model PayrollExport {
   id                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   companyId          String              @map("company_id") @db.Uuid
+  payrollPeriodId    String?             @map("payroll_period_id") @db.Uuid
   periodStart        DateTime            @map("period_start") @db.Date
   periodEnd          DateTime            @map("period_end") @db.Date
   status             PayrollExportStatus @default(draft)
   exportedByUserId   String              @map("exported_by_user_id") @db.Uuid
   exportedAt         DateTime            @default(now()) @map("exported_at")
+  finalizedAt        DateTime?           @map("finalized_at")
+  fileChecksum       String?             @map("file_checksum")
   totalMinutes       Int                 @default(0) @map("total_minutes")
   totalAmount        Decimal             @default(0) @map("total_amount") @db.Decimal(14, 2)
   filePath           String?             @map("file_path")
@@ -989,11 +1012,13 @@ model PayrollExport {
   deletedAt          DateTime?           @map("deleted_at")
 
   company            Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  payrollPeriod      PayrollPeriod?      @relation(fields: [payrollPeriodId], references: [id], onDelete: Restrict)
   exportedBy         User                @relation(fields: [exportedByUserId], references: [id], onDelete: Restrict)
   lines              PayrollExportLine[]
   timeEntries        TimeEntry[]
 
   @@index([companyId, periodStart, periodEnd])
+  @@index([companyId, payrollPeriodId])
   @@index([companyId, status])
   @@index([companyId, deletedAt])
   @@map("payroll_exports")
@@ -1005,19 +1030,24 @@ model PayrollExportLine {
   payrollExportId  String        @map("payroll_export_id") @db.Uuid
   timeEntryId      String        @map("time_entry_id") @db.Uuid
   userId           String        @map("user_id") @db.Uuid
+  kind             String        @default("original")
   minutes          Int
   hourlyRate       Decimal       @map("hourly_rate") @db.Decimal(12, 2)
   lineAmount       Decimal       @map("line_amount") @db.Decimal(14, 2)
+  userNameSnapshot  String?       @map("user_name_snapshot")
+  startTimeSnapshot DateTime?     @map("start_time_snapshot")
+  releasedAt       DateTime?     @map("released_at")
+  releasedByUserId String?       @map("released_by_user_id") @db.Uuid
   createdAt        DateTime      @default(now()) @map("created_at")
 
   company          Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
   payrollExport    PayrollExport @relation(fields: [payrollExportId], references: [id], onDelete: Cascade)
   timeEntry        TimeEntry     @relation(fields: [timeEntryId], references: [id], onDelete: Restrict)
 
-  @@unique([payrollExportId, timeEntryId])
   @@index([companyId, payrollExportId])
   @@index([companyId, timeEntryId])
   @@index([companyId, userId])
+  @@index([companyId, releasedAt])
   @@map("payroll_export_lines")
 }
 

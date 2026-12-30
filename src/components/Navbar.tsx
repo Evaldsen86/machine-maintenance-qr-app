@@ -33,7 +33,8 @@ import {
   Archive,
   Clock,
   Zap,
-  Users
+  Users,
+  Wallet
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { canRegisterTime as demoCanRegisterTime, canAccessInventory as demoCanAccessInventory, canAccessInvoices as demoCanAccessInvoices } from '@/utils/rolePermissions';
@@ -57,6 +58,7 @@ const Navbar: React.FC = () => {
   const canOpenSettings = isAuthenticated && (user?.role === 'admin' || Boolean(user?.capabilities?.managePublicQr) || Boolean(user?.capabilities?.manageRates));
   const serverMode = isApiConfigured();
   const canOpenAutomation = serverMode && isAuthenticated && Boolean(user?.capabilities?.readAutomation);
+  const canOpenPayroll = serverMode && isAuthenticated && Boolean(user?.capabilities?.exportPayroll);
   const canOpenUsers = isAuthenticated && (isDemoMode ? canManageUsers() : Boolean(user?.capabilities?.manageUsers) || user?.role === 'admin');
   const homeLabel = 'Dashboard';
 
@@ -156,6 +158,21 @@ const Navbar: React.FC = () => {
                       Scan QR-kode
                     </button>
                   </SheetClose>
+                  {canOpenPayroll && (
+                    <SheetClose asChild>
+                      <Link
+                        to="/lon"
+                        className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm ${
+                          isActive('/lon')
+                            ? 'bg-primary text-primary-foreground'
+                            : 'hover:bg-secondary'
+                        }`}
+                      >
+                        <Wallet className="h-4 w-4" />
+                        Løn
+                      </Link>
+                    </SheetClose>
+                  )}
                   {canRegisterTime(user?.role) && (
                     <SheetClose asChild>
                       <Link 
@@ -312,6 +329,19 @@ const Navbar: React.FC = () => {
                   <QrCode className="h-4 w-4 mr-1" />
                   Scan QR
                 </Button>
+                {canOpenPayroll && (
+                  <Link
+                    to="/lon"
+                    className={`text-sm font-medium transition-colors hover:text-primary ${
+                      isActive('/lon') ? 'text-primary' : 'text-muted-foreground'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1">
+                      <Wallet className="h-4 w-4 mr-1" />
+                      Løn
+                    </div>
+                  </Link>
+                )}
                 {canRegisterTime(user?.role) && (
                   <Link 
                     to="/tidsregistrering" 

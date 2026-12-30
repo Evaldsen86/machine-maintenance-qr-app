@@ -51,6 +51,16 @@ describe("login validation and finance capabilities", () => {
     expect(caps.manageAutomation).toBe(false);
     expect(caps.manageRates).toBe(true);
     expect(caps.readCostRates).toBe(true);
+    expect(caps.exportPayroll).toBe(true);
+  });
+
+  test("technicians and leaders cannot export payroll or read cost rates", () => {
+    const tech = capabilitiesFor({ roles: ["technician"], permissions: [], isCompanyAdmin: false });
+    const leader = capabilitiesFor({ roles: ["leader"], permissions: [], isCompanyAdmin: false });
+    expect(tech.exportPayroll).toBe(false);
+    expect(tech.readCostRates).toBe(false);
+    expect(leader.exportPayroll).toBe(false);
+    expect(leader.readCostRates).toBe(false);
   });
 
   test("a user without a role cannot read machines", () => {

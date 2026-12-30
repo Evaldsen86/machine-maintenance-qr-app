@@ -10,6 +10,10 @@ import { toDateInputValue } from '@/utils/dateUtils';
 import { Download, FileText, Check, X, Send } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { api } from '@/lib/publicQr';
+import { apiBlob, ApiClientError, isApiConfigured } from '@/lib/apiClient';
 
 interface PayrollManagerProps {
   timeEntries: TimeEntry[];
@@ -17,7 +21,7 @@ interface PayrollManagerProps {
   onPayrollEntryDelete?: (entryId: string) => void;
 }
 
-const PayrollManager: React.FC<PayrollManagerProps> = ({
+const PayrollDemoManager: React.FC<PayrollManagerProps> = ({
   timeEntries,
   onPayrollEntryUpdate,
   onPayrollEntryDelete
@@ -332,6 +336,363 @@ const PayrollManager: React.FC<PayrollManagerProps> = ({
       </AlertDialog>
     </Card>
   );
+};
+
+type Candidate = {
+  id: string;
+  userName?: string | null;
+  startTime: string;
+  approvedMinutes: number | null;
+  billingStatus?: string | null;
+  hourlyRateInternal?: number | null;
+  costAmount?: number | null;
+};
+
+type PayrollLine = {
+  id: string;
+  timeEntryId: string;
+  userName?: string | null;
+  minutes: number;
+  hourlyRate?: number | null;
+  lineAmount?: number | null;
+  billingStatus?: string | null;
+};
+
+type PayrollExportRow = {
+  id: string;
+  status: string;
+  totalMinutes: number;
+  totalAmount?: number | null;
+  finalizedAt?: string | null;
+  lines: PayrollLine[];
+};
+
+type PayrollPeriodRow = {
+  id: string;
+  periodStart: string;
+  periodEnd: string;
+  status: string;
+  exports: PayrollExportRow[];
+};
+
+const PayrollApiManager = () => {
+  const { user } = useAuth();
+  const canSeeCost = Boolean(user?.capabilities?.readCostRates);
+  const [periods, setPeriods] = useState<PayrollPeriodRow[]>([]);
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string>('');
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [periodStart, setPeriodStart] = useState(toDateInputValue(new Date()).slice(0, 8) + '01');
+  const [periodEnd, setPeriodEnd] = useState(toDateInputValue(new Date()));
+  const [error, setError] = useState<string | null>(null);
+
+  const selectedPeriod = periods.find((period) => period.id === selectedPeriodId) || periods[0] || null;
+  const draft = selectedPeriod?.exports.find((item) => item.status === 'draft') || null;
+  const finalized = selectedPeriod?.exports.find((item) => item.status === 'finalized' || item.status === 'sent') || null;
+  const activeExport = draft || finalized;
+
+  const loadPeriods = async (preferId?: string) => {
+    const rows = await api<PayrollPeriodRow[]>('/payroll-periods');
+    setPeriods(rows);
+    const nextId = preferId || selectedPeriodId || rows[0]?.id || '';
+    setSelectedPeriodId(nextId);
+    return rows.find((row) => row.id === nextId) || rows[0] || null;
+  };
+
+  const loadCandidates = async (periodId: string) => {
+    if (!periodId) {
+      setCandidates([]);
+      return;
+    }
+    const rows = await api<Candidate[]>(`/time-entries/payroll-candidates?payrollPeriodId=${periodId}`);
+    setCandidates(rows);
+    setSelectedIds([]);
+  };
+
+  useEffect(() => {
+    loadPeriods()
+      .then((period) => (period ? loadCandidates(period.id) : undefined))
+      .catch((err) => setError(err instanceof ApiClientError ? err.message : 'Lønperioderne kunne ikke hentes'));
+    // First load only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const refresh = async (periodId = selectedPeriod?.id) => {
+    const period = await loadPeriods(periodId);
+    if (period) await loadCandidates(period.id);
+  };
+
+  const createPeriod = async () => {
+    try {
+      const created = await api<PayrollPeriodRow>('/payroll-periods', 'POST', { periodStart, periodEnd });
+      await refresh(created.id);
+      toast({ title: 'Lønperiode oprettet' });
+      setError(null);
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Lønperioden blev ikke oprettet',
+        description: err instanceof ApiClientError ? err.message : undefined,
+      });
+    }
+  };
+
+  const ensureDraft = async () => {
+    if (!selectedPeriod) throw new ApiClientError('Vælg en lønperiode', 400);
+    if (draft) return draft;
+    return api<PayrollExportRow>('/payroll-exports', 'POST', { payrollPeriodId: selectedPeriod.id });
+  };
+
+  const addSelected = async () => {
+    try {
+      const currentDraft = await ensureDraft();
+      await api(`/payroll-exports/${currentDraft.id}/lines`, 'POST', { timeEntryIds: selectedIds });
+      await refresh(selectedPeriod?.id);
+      toast({ title: 'Godkendte tider er tilføjet til kladden' });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Tiderne blev ikke tilføjet',
+        description: err instanceof ApiClientError ? err.message : undefined,
+      });
+    }
+  };
+
+  const removeLine = async (lineId: string) => {
+    if (!draft) return;
+    try {
+      await api(`/payroll-exports/${draft.id}/lines/${lineId}`, 'DELETE');
+      await refresh(selectedPeriod?.id);
+      toast({ title: 'Linjen er fjernet fra kladden' });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Linjen blev ikke fjernet',
+        description: err instanceof ApiClientError ? err.message : undefined,
+      });
+    }
+  };
+
+  const finalize = async () => {
+    if (!draft) return;
+    try {
+      await api(`/payroll-exports/${draft.id}/finalize`, 'POST', {});
+      await refresh(selectedPeriod?.id);
+      toast({ title: 'Lønperioden er afsluttet' });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Lønperioden blev ikke afsluttet',
+        description: err instanceof ApiClientError ? err.message : undefined,
+      });
+    }
+  };
+
+  const downloadCsv = async () => {
+    if (!activeExport) return;
+    try {
+      const blob = await apiBlob(`/payroll-exports/${activeExport.id}/csv`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `loen-${selectedPeriod?.periodStart || 'periode'}-midlertidig.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'CSV blev ikke hentet',
+        description: err instanceof ApiClientError ? err.message : undefined,
+      });
+    }
+  };
+
+  const draftMinutes = draft?.totalMinutes ?? 0;
+  const candidateMinutes = candidates
+    .filter((row) => selectedIds.includes(row.id))
+    .reduce((sum, row) => sum + (row.approvedMinutes || 0), 0);
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>Lønperioder</CardTitle>
+          <CardDescription>
+            Opret en periode, læg godkendte tider i en kladde og afslut eksporten. En godkendt tid kan kun ligge på én aktiv lønlinje.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Midlertidig CSV-eksport: økonomi har ikke bekræftet det endelige format. Filen indeholder godkendte minutter og den kostpris, der blev gemt ved godkendelsen. Overarbejde, tillæg og skat er ikke med.
+          </p>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Startdato</label>
+              <input
+                type="date"
+                value={periodStart}
+                onChange={(e) => setPeriodStart(e.target.value)}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Slutdato</label>
+              <input
+                type="date"
+                value={periodEnd}
+                onChange={(e) => setPeriodEnd(e.target.value)}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex items-end">
+              <Button onClick={createPeriod} className="w-full">Opret lønperiode</Button>
+            </div>
+          </div>
+          {periods.length > 0 && (
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Valgt periode</label>
+              <select
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                value={selectedPeriod?.id || ''}
+                onChange={async (e) => {
+                  const id = e.target.value;
+                  setSelectedPeriodId(id);
+                  try {
+                    await loadCandidates(id);
+                  } catch (err) {
+                    setError(err instanceof ApiClientError ? err.message : 'Kandidaterne kunne ikke hentes');
+                  }
+                }}
+              >
+                {periods.map((period) => (
+                  <option key={period.id} value={period.id}>
+                    {period.periodStart} – {period.periodEnd} ({period.status === 'closed' ? 'Lukket' : 'Åben'})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {selectedPeriod && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Godkendte tider</CardTitle>
+            <CardDescription>
+              Minutter kommer fra de gemte godkendte registreringer. Valgte kandidater: {candidateMinutes} minutter.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {candidates.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Ingen godkendte tider klar til løn i perioden.</p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-10"></TableHead>
+                    <TableHead>Medarbejder</TableHead>
+                    <TableHead>Start</TableHead>
+                    <TableHead>Minutter</TableHead>
+                    {canSeeCost && <TableHead>Kostpris</TableHead>}
+                    {canSeeCost && <TableHead>Beløb</TableHead>}
+                    <TableHead>Fakturering</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {candidates.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell>
+                        <Checkbox
+                          checked={selectedIds.includes(row.id)}
+                          onCheckedChange={(checked) => {
+                            setSelectedIds((prev) => (checked ? [...prev, row.id] : prev.filter((id) => id !== row.id)));
+                          }}
+                        />
+                      </TableCell>
+                      <TableCell>{row.userName}</TableCell>
+                      <TableCell>{row.startTime?.slice(0, 16).replace('T', ' ')}</TableCell>
+                      <TableCell>{row.approvedMinutes}</TableCell>
+                      {canSeeCost && <TableCell>{row.hourlyRateInternal ?? '—'}</TableCell>}
+                      {canSeeCost && <TableCell>{row.costAmount ?? '—'}</TableCell>}
+                      <TableCell>{row.billingStatus}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            {selectedPeriod.status === 'open' && (
+              <Button onClick={addSelected} disabled={selectedIds.length === 0}>
+                Tilføj valgte tider til kladde
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {activeExport && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{draft ? 'Kladde' : 'Afsluttet eksport'}</CardTitle>
+            <CardDescription>
+              Samlet godkendt tid: {activeExport.totalMinutes} minutter
+              {canSeeCost && activeExport.totalAmount != null ? ` · Kostbeløb: ${activeExport.totalAmount}` : ''}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Medarbejder</TableHead>
+                  <TableHead>Minutter</TableHead>
+                  {canSeeCost && <TableHead>Gemt kostpris</TableHead>}
+                  {canSeeCost && <TableHead>Beløb</TableHead>}
+                  <TableHead>Fakturering</TableHead>
+                  {draft && <TableHead></TableHead>}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {activeExport.lines.map((line) => (
+                  <TableRow key={line.id}>
+                    <TableCell>{line.userName}</TableCell>
+                    <TableCell>{line.minutes}</TableCell>
+                    {canSeeCost && <TableCell>{line.hourlyRate ?? '—'}</TableCell>}
+                    {canSeeCost && <TableCell>{line.lineAmount ?? '—'}</TableCell>}
+                    <TableCell>{line.billingStatus}</TableCell>
+                    {draft && (
+                      <TableCell>
+                        <Button variant="ghost" size="sm" onClick={() => removeLine(line.id)}>Fjern</Button>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <div className="flex flex-wrap gap-2">
+              {draft && (
+                <Button onClick={finalize} disabled={draft.lines.length === 0}>
+                  Afslut og eksportér
+                </Button>
+              )}
+              <Button variant="outline" onClick={downloadCsv}>
+                <Download className="h-4 w-4 mr-2" />
+                Hent midlertidig CSV
+              </Button>
+            </div>
+            {finalized && (
+              <Badge variant="outline">Eksporteret · {draftMinutes === 0 ? activeExport.totalMinutes : activeExport.totalMinutes} minutter</Badge>
+            )}
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+};
+
+const PayrollManager: React.FC<PayrollManagerProps> = (props) => {
+  if (isApiConfigured()) return <PayrollApiManager />;
+  return <PayrollDemoManager {...props} />;
 };
 
 export default PayrollManager;
