@@ -5,57 +5,70 @@ Provide a repeatable backup strategy for:
 1. PostgreSQL data
 2. File storage (documents/images)
 
-This doc is intended to be used once the app is migrated to PostgreSQL + server-side file storage.
+This document covers the local PostgreSQL path added for P0-7. Encrypted off-site copies, WAL archiving and production monitoring remain later operations work.
 
-## Current skeleton state
-- `docker-compose.yml` includes a `postgres` volume (`postgres_data`)
-- optional MinIO is included (`minio_data`)
-- **No backup scripts are added yet** (skeleton only)
+## Current state
+- `docker-compose.yml` keeps PostgreSQL on an internal network and does **not** publish port 5432
+- Named volume: `postgres_data`
+- Optional MinIO profile: `docker compose --profile object-store up`
+- Local scripts:
+  - `scripts/postgres-backup.sh`
+  - `scripts/postgres-restore.sh`
+  - `scripts/postgres-restore-drill.sh`
 
-## Recommended backup plan (production target)
+The scripts refuse database hosts other than `localhost`, `127.0.0.1`, `::1` and the Compose service name `postgres`. They do not print passwords or connection URLs.
 
-### 1. PostgreSQL backups (nightly)
-Use `pg_dump` (logical backups) or enable WAL-based backups for point-in-time recovery.
+## Local backup
 
-Simplest nightly logical backup:
+Against a local `DATABASE_URL`:
 
 ```bash
-docker exec -t maskiina-postgres pg_dump \
-  -U "$POSTGRES_USER" \
-  "$POSTGRES_DB" \
-  > backups/postgres_$(date +%F).sql
+export DATABASE_URL="postgresql://USER:PASSWORD@127.0.0.1:5432/DBNAME"
+scripts/postgres-backup.sh
 ```
 
-Retention:
-- keep 30 days of backups (adjust per policy)
-- verify integrity regularly (test restore to a staging DB)
+Against the Compose stack, without publishing the database port:
 
-### 2. File storage backups
-If using local disk storage:
-- rsync `UPLOAD_DIR` to an offsite location
+```bash
+scripts/postgres-backup.sh --compose
+```
 
-If using MinIO:
-- use MinIO tooling / S3 lifecycle + periodic backups
-- or take snapshots of the `minio_data` volume (works for some setups; verify)
+The dump is written under `backups/` in PostgreSQL custom format. The script then runs `pg_restore --list` to check that the archive can be read. Do not use `docker exec -t` for dumps: a TTY can corrupt binary output.
 
-### 3. Consistent restore
-For consistent restores:
-1. restore PostgreSQL dump
-2. restore corresponding file storage snapshot/backups
-3. ensure application config points to the restored DB and file storage
+`backups/` is gitignored. Keep dumps off the application host as well once an off-site target exists.
 
-## Restore procedure (staging example)
-1. Stop the backend container
-2. Restore PostgreSQL dump
-3. Restore files
-4. Start backend and run smoke tests:
-   - login
-   - list machines
-   - view machine documents
-   - add maintenance record
+## Local restore
 
-## What to document next (when Phase 3 is implemented)
-- Exact backup location and retention policy
-- A tested restore runbook
-- Monitoring/alerting for backup failures
+Restore into a **fresh** local database, never over a production database:
 
+```bash
+TARGET_DATABASE_URL="postgresql://USER:PASSWORD@127.0.0.1:5432/FRESH_DB" \
+  scripts/postgres-restore.sh --dump backups/postgres_YYYYMMDDTHHMMSSZ.dump
+```
+
+If the target database does not exist, the restore script creates it. Use `--no-create` when the empty database is already present.
+
+## Restore drill
+
+The drill creates two throwaway databases, migrates and seeds the source, dumps it, restores into the empty destination, and compares row counts for every public table:
+
+```bash
+# From the repository root, with backend dependencies installed
+scripts/postgres-restore-drill.sh
+```
+
+Expected result: `Restore drill succeeded` and matching table counts. The drill drops the temporary databases and role afterwards. It needs local PostgreSQL admin access through the `postgres` OS user.
+
+Do not point the drill at an existing development, staging or production database.
+
+## File storage
+Public QR images currently live in PostgreSQL and are included in the database dump. General document storage is not implemented yet. When files move to a volume or object store:
+- back up files after the database dump
+- restore the database first, then the matching files
+
+## Later production work
+- Nightly schedule and retention (the earlier guide proposed 30 days)
+- Encryption before a dump leaves the host
+- Off-site copy, with the encryption key stored separately
+- Alerting when a backup is missing or fails
+- A staging restore that also starts the application and runs smoke tests

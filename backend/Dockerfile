@@ -1,23 +1,26 @@
-#
-# Backend Dockerfile for the PostgreSQL (Prisma) API.
+# Backend image for the PostgreSQL (Prisma) API and worker.
 # Build from the repository root: docker build -f backend/Dockerfile .
-# Not verified with Docker yet; see docs/DEVELOPER_TASK_LIST.md P0-5.
-#
 FROM node:20-alpine
 
-RUN apk add --no-cache openssl
+RUN apk add --no-cache openssl wget
 
 WORKDIR /app/backend
 
-COPY backend/package*.json ./
+COPY backend/package.json backend/package-lock.json ./
 RUN npm ci
 
 COPY database/prisma /app/database/prisma
-RUN npx prisma generate --schema /app/database/prisma/schema.prisma
-
 COPY backend/src ./src
+RUN npm run prisma:generate
+
+RUN mkdir -p /data/uploads \
+  && chown -R node:node /app /data/uploads
 
 ENV NODE_ENV=production
+ENV PORT=3000
+ENV UPLOAD_DIR=/data/uploads
+
+USER node
 EXPOSE 3000
 
 CMD ["node", "src/server.js"]
