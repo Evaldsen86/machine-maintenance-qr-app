@@ -38,7 +38,7 @@ interface TaskDialogProps {
   machine: Machine;
   isOpen: boolean;
   onClose: () => void;
-  onTaskUpdate: (task: Task) => void;
+  onTaskUpdate: (task: Task) => boolean | void;
   onTimeEntryUpdate?: (entry: any) => void;
 }
 
@@ -128,9 +128,9 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
       ...updated,
       status: currentTask.status === 'in-progress' ? 'in-progress' : 'pending',
     };
+    if (onTaskUpdate(nextTask) === false) return;
     setCurrentTask(nextTask);
     setSelectedAssigneeIds(getTaskAssigneeIds(nextTask));
-    onTaskUpdate(nextTask);
 
     toast({
       title: 'Opgave tildelt',
@@ -151,8 +151,8 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
       hourlyRate,
       estimatedHours
     };
+    if (onTaskUpdate(updatedTask) === false) return;
     setCurrentTask(updatedTask);
-    onTaskUpdate(updatedTask);
     setIsEditing(false);
     
     toast({
@@ -418,8 +418,9 @@ const TaskDialog: React.FC<TaskDialogProps> = ({
             task={currentTask}
             machine={machine}
             onTaskUpdate={(updatedTask) => {
+              if (onTaskUpdate(updatedTask) === false) return false;
               setCurrentTask(updatedTask);
-              onTaskUpdate(updatedTask);
+              return true;
             }}
             onTimeEntryUpdate={onTimeEntryUpdate}
           />

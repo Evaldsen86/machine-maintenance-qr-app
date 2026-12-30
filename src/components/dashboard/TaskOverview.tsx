@@ -32,7 +32,7 @@ import TaskDialog from './TaskDialog';
 
 interface TaskOverviewProps {
   machines: Machine[];
-  onTaskUpdate?: (task: Task, machineId: string) => void;
+  onTaskUpdate?: (task: Task, machineId: string) => boolean | void;
 }
 
 interface TaskWithMachine extends Task {
@@ -136,9 +136,10 @@ const TaskOverview: React.FC<TaskOverviewProps> = ({ machines, onTaskUpdate }) =
 
   const handleTaskUpdate = (updatedTask: Task) => {
     if (onTaskUpdate && selectedMachine) {
-      onTaskUpdate(updatedTask, selectedMachine.id);
+      if (onTaskUpdate(updatedTask, selectedMachine.id) === false) return false;
     }
     setSelectedTask(updatedTask);
+    return true;
   };
 
   if (activeTasks.length === 0) {

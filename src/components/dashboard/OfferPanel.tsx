@@ -19,6 +19,7 @@ import { Offer, OfferItem, OfferPart, OfferStatus, Task } from '@/types';
 import { Badge } from "@/components/ui/badge";
 import { Trash2, Edit, Plus, Truck, Package, FileText, PlayCircle, Printer, Download } from 'lucide-react';
 import { useMachines } from '@/hooks/useMachines';
+import { refuseUnsavedApiTaskWrite } from '@/lib/apiTaskWrite';
 import { useInventory } from '@/hooks/useInventory';
 import { useInvoices } from '@/hooks/useInvoices';
 import { InvoiceItem } from '@/types';
@@ -321,6 +322,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
   };
 
   const createProjectFromOffer = (offerOrNull: Offer | null, selectedMachineId: string) => {
+    if (refuseUnsavedApiTaskWrite()) return;
     const source = offerOrNull ?? offerToConvert;
     if (!source) return;
     const offer = migrateOffer(source);

@@ -8,14 +8,27 @@ import { Machine } from '@/types';
 import { toast } from '@/components/ui/use-toast';
 import { machineService } from '@/lib/supabase';
 import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '@/constants';
+import { isApiConfigured } from '@/lib/apiClient';
+import { useMachines } from '@/hooks/useMachines';
 
 const AddMachine = () => {
   const navigate = useNavigate();
+  const { addMachine } = useMachines();
   
   const handleSave = async (machine: Machine) => {
     try {
       if (!machine.serialNumber) {
         throw new Error('Serienummer er påkrævet');
+      }
+
+      if (isApiConfigured()) {
+        const created = await addMachine(machine);
+        toast({
+          title: SUCCESS_MESSAGES.MACHINE_CREATED,
+          description: `${created.name} er blevet oprettet.`,
+        });
+        navigate(`/machine/${created.id}`);
+        return;
       }
 
       // Prepare data for Supabase

@@ -57,7 +57,7 @@ const Navbar: React.FC = () => {
   const serverMode = isApiConfigured();
   const canOpenAutomation = serverMode && isAuthenticated && Boolean(user?.capabilities?.readAutomation);
   const canOpenUsers = isAuthenticated && (isDemoMode ? canManageUsers() : Boolean(user?.capabilities?.manageUsers) || user?.role === 'admin');
-  const homeLabel = isDemoMode ? 'Dashboard' : 'Maskiner';
+  const homeLabel = 'Dashboard';
 
   const isActive = (path: string) => {
     return location.pathname === path;

@@ -26,7 +26,7 @@ import { formatTaskAssignees } from '@/utils/taskAssignees';
 
 interface MachineTasksListProps {
   machine: Machine;
-  onTaskUpdate: (task: Task) => void;
+  onTaskUpdate: (task: Task) => boolean | void;
   onTaskSubmit?: (task: Task) => void;
 }
 
@@ -72,8 +72,9 @@ const MachineTasksList: React.FC<MachineTasksListProps> = ({ machine, onTaskUpda
   };
 
   const handleTaskUpdate = (updatedTask: Task) => {
-    onTaskUpdate(updatedTask);
+    if (onTaskUpdate(updatedTask) === false) return false;
     setSelectedTask(updatedTask);
+    return true;
   };
 
   const handleTaskSubmit = (newTask: Task) => {

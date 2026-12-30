@@ -15,6 +15,8 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import JSZip from 'jszip';
+import { isApiConfigured } from '@/lib/apiClient';
+import { parsePublicQrToken } from '@/lib/publicQr';
 
 interface BatchQRGeneratorProps {
   machines: Machine[];
@@ -72,7 +74,10 @@ export const BatchQRGenerator: React.FC<BatchQRGeneratorProps> = ({ machines }) 
         const machine = machines.find(m => m.id.toString() === machineId);
         if (!machine) continue;
 
-        const qrData = JSON.stringify({
+        const publicToken = parsePublicQrToken(machine.qrCode || '');
+        const qrData = isApiConfigured() && publicToken && machine.qrCode
+          ? machine.qrCode
+          : JSON.stringify({
           id: machine.id,
           name: machine.name,
           timestamp: new Date().toISOString(),

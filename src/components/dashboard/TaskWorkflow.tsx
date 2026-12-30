@@ -30,6 +30,7 @@ import InvoiceGenerator from '@/components/invoice/InvoiceGenerator';
 import InvoicePreview from '@/components/invoice/InvoicePreview';
 import { useInvoices } from '@/hooks/useInvoices';
 import { useNavigate } from 'react-router-dom';
+import { refuseUnsavedApiTaskWrite } from '@/lib/apiTaskWrite';
 import PartsManager from '@/components/machine/PartsManager';
 import { useInventory } from '@/hooks/useInventory';
 import {
@@ -46,7 +47,7 @@ import {
 interface TaskWorkflowProps {
   task: Task;
   machine: Machine;
-  onTaskUpdate: (task: Task) => void;
+  onTaskUpdate: (task: Task) => boolean | void;
   onTimeEntryUpdate?: (entry: TimeEntry) => void;
 }
 
@@ -121,6 +122,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
   const isAssignedToMe = isTaskAssignedToCurrentUser(task, user);
 
   const startWorking = () => {
+    if (refuseUnsavedApiTaskWrite()) return;
     if (!user) {
       toast({
         variant: "destructive",
@@ -152,7 +154,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
         ...task,
         status: 'in-progress'
       };
-      onTaskUpdate(updatedTask);
+      if (onTaskUpdate(updatedTask) === false) return;
     }
 
     // Save time entry (multiple people can have active entries)
@@ -174,6 +176,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
   };
 
   const stopWorking = async () => {
+    if (refuseUnsavedApiTaskWrite()) return;
     if (!currentTimeEntry) return;
 
     const endTime = new Date();
@@ -211,7 +214,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       ...task,
       status: 'completed'
     };
-    onTaskUpdate(updatedTask);
+    if (onTaskUpdate(updatedTask) === false) return;
 
     // Save time entry
     const existingEntries = JSON.parse(localStorage.getItem(`time_entries_${machine.id}`) || '[]');
@@ -234,7 +237,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
         ...task,
         status: 'pending'
       };
-      onTaskUpdate(updatedTask);
+      if (onTaskUpdate(updatedTask) === false) return;
     }
 
     if (onTimeEntryUpdate) {
@@ -268,6 +271,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
   }, [partsUsed, currentTimeEntry?.id, isWorking, machine.id, task.title, task.timeEntryId]);
 
   const approveTask = () => {
+    if (refuseUnsavedApiTaskWrite()) return;
     if (!user) return;
 
     const updatedTask: Task = {
@@ -276,7 +280,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       approvedAt: new Date().toISOString(),
       status: 'approved'
     };
-    onTaskUpdate(updatedTask);
+    if (onTaskUpdate(updatedTask) === false) return;
 
     toast({
       title: "Opgave godkendt",
@@ -285,6 +289,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
   };
 
   const handleAssignToMe = () => {
+    if (refuseUnsavedApiTaskWrite()) return;
     const uid = user?.id || user?.name || '';
     const updated = addAssigneeToTask(task, uid);
     if (!updated) {
@@ -301,7 +306,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       ...updated,
       status: task.status === 'in-progress' ? 'in-progress' : 'pending',
     };
-    onTaskUpdate(updatedTask);
+    if (onTaskUpdate(updatedTask) === false) return;
 
     toast({
       title: 'Opgave tildelt',
@@ -310,6 +315,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
   };
 
   const generateInvoice = (invoice: Invoice) => {
+    if (refuseUnsavedApiTaskWrite()) return;
     const saved = addInvoice({
       ...invoice,
       taskId: task.id,
@@ -321,7 +327,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       invoiceId: saved.id,
       status: 'invoiced'
     };
-    onTaskUpdate(updatedTask);
+    if (onTaskUpdate(updatedTask) === false) return;
 
     setShowInvoiceDialog(false);
     toast({

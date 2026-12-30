@@ -5,6 +5,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/use-toast";
 import { useAuth } from '@/hooks/useAuth';
+import { isApiConfigured } from '@/lib/apiClient';
+import { api } from '@/lib/publicQr';
 import { TimeEntry, EquipmentType, Part } from '@/types';
 import { formatDateTime, formatDuration } from '@/utils/dateUtils';
 import { Link } from 'react-router-dom';
@@ -33,15 +35,18 @@ interface TimeTrackingProps {
   equipmentType: EquipmentType;
   onTimeEntryUpdate?: (entry: TimeEntry) => void;
   onTimeEntryDelete?: (entryId: string) => void;
+  onServerTimeChanged?: () => void;
 }
 
 const TimeTracking: React.FC<TimeTrackingProps> = ({
   machineId,
   equipmentType,
   onTimeEntryUpdate,
-  onTimeEntryDelete
+  onTimeEntryDelete,
+  onServerTimeChanged,
 }) => {
   const { user, hasPermission } = useAuth();
+  const apiMode = isApiConfigured();
   const { changeQuantity } = useInventory();
   const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
   const [activeEntry, setActiveEntry] = useState<TimeEntry | null>(null);
@@ -56,7 +61,67 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
   const [editEndDate, setEditEndDate] = useState('');
   const [editEndClock, setEditEndClock] = useState('');
 
+  const mapServerEntry = (row: {
+    id: string;
+    machineId?: string | null;
+    userId?: string;
+    startTime: string;
+    endTime?: string | null;
+    durationMinutes?: number | null;
+    description?: string;
+    technicianNotes?: string | null;
+    status?: string;
+    equipmentType?: string | null;
+    user?: { id?: string; fullName?: string };
+  }): TimeEntry => ({
+    id: row.id,
+    machineId: row.machineId || machineId,
+    userId: row.userId || row.user?.id || '',
+    userName: row.user?.fullName || '',
+    startTime: row.startTime,
+    endTime: row.endTime || undefined,
+    duration: row.durationMinutes ?? undefined,
+    description: row.description || '',
+    notes: row.technicianNotes || undefined,
+    status: row.status === 'approved' || row.status === 'rejected' ? row.status : row.endTime ? 'completed' : 'active',
+    equipmentType: (row.equipmentType as EquipmentType) || equipmentType,
+  });
+
+  const loadServerTime = async () => {
+    const [active, history] = await Promise.all([
+      api<Parameters<typeof mapServerEntry>[0] | null>('/time-entries/active').catch(() => null),
+      user?.capabilities?.readTimeEntries
+        ? api<Parameters<typeof mapServerEntry>[0][]>(`/machines/${encodeURIComponent(machineId)}/time-entries`).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    let running = active && !active.endTime ? active : null;
+    let rowsSource = history || [];
+    if (active?.endTime) {
+      try {
+        await api(`/time-entries/${active.id}/submit`, 'POST', {});
+        onServerTimeChanged?.();
+        if (user?.capabilities?.readTimeEntries) {
+          rowsSource = await api<Parameters<typeof mapServerEntry>[0][]>(`/machines/${encodeURIComponent(machineId)}/time-entries`).catch(() => rowsSource);
+        }
+      } catch {
+        // A stopped timer that cannot be submitted stays out of the running state.
+      }
+      running = null;
+    }
+    const rows = rowsSource.map(mapServerEntry);
+    setTimeEntries(rows);
+    if (running && (!running.machineId || running.machineId === machineId)) {
+      const mapped = mapServerEntry(running);
+      setActiveEntry(mapped);
+      setDescription(mapped.description);
+      setNotes(mapped.notes || '');
+    } else {
+      setActiveEntry(null);
+    }
+  };
+
   const persistTimeEntries = (mutator: (prev: TimeEntry[]) => TimeEntry[]) => {
+    if (apiMode) return;
     setTimeEntries((prev) => {
       const next = mutator(prev);
       try {
@@ -75,6 +140,16 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
 
   // Load time entries from localStorage
   useEffect(() => {
+    if (apiMode) {
+      loadServerTime().catch(() => {
+        toast({
+          variant: 'destructive',
+          title: 'Tiden blev ikke hentet',
+          description: 'Tidsregistreringerne kunne ikke hentes fra serveren.',
+        });
+      });
+      return;
+    }
     const loadTimeEntries = () => {
       try {
         const entries = loadTimeEntriesForMachine(machineId);
@@ -100,15 +175,37 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
     };
 
     loadTimeEntries();
-  }, [machineId, user?.id]);
+  }, [machineId, user?.id, apiMode]);
 
-  const startTimeEntry = () => {
+  const startTimeEntry = async () => {
     if (!user) {
       toast({
         variant: "destructive",
         title: "Fejl",
         description: "Du skal være logget ind for at registrere tid.",
       });
+      return;
+    }
+
+    if (apiMode) {
+      try {
+        const started = await api<Parameters<typeof mapServerEntry>[0]>('/time-entries/start', 'POST', {
+          machineId,
+          equipmentType,
+          description: '',
+        });
+        const mapped = mapServerEntry(started);
+        setActiveEntry(mapped);
+        setDescription('');
+        setNotes('');
+        setPartsUsed([]);
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Tiden blev ikke startet',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke starten.',
+        });
+      }
       return;
     }
 
@@ -143,6 +240,50 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
       notes,
       partsUsed
     };
+
+    if (apiMode) {
+      try {
+        const stopped = await api<Parameters<typeof mapServerEntry>[0]>(`/time-entries/${activeEntry.id}/stop`, 'POST', {
+          description,
+          technicianNotes: notes,
+        });
+        const minutes = stopped.durationMinutes ?? duration;
+        if (!minutes || minutes <= 0) {
+          toast({
+            variant: 'destructive',
+            title: 'Tiden blev ikke registreret',
+            description: 'Serveren gemte stoppet, men varigheden er under ét minut, så registreringen blev ikke indsendt.',
+          });
+        } else {
+          try {
+            await api(`/time-entries/${activeEntry.id}/submit`, 'POST', {});
+            toast({
+              title: "Tid registreret",
+              description: `Arbejdstid på ${formatDuration(minutes)} er blevet registreret.`,
+            });
+          } catch (error) {
+            toast({
+              variant: 'destructive',
+              title: 'Tiden blev stoppet, men ikke indsendt',
+              description: error instanceof Error ? error.message : 'Serveren gemte stoppet, men indsendelsen fejlede.',
+            });
+          }
+        }
+        setActiveEntry(null);
+        setDescription('');
+        setNotes('');
+        await loadServerTime();
+        onServerTimeChanged?.();
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Tiden blev ikke gemt',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke tidsregistreringen.',
+        });
+        await loadServerTime().catch(() => undefined);
+      }
+      return;
+    }
 
     try {
       await applyInventoryQuantityChanges(
@@ -246,6 +387,34 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
       status: 'completed'
     };
 
+    if (apiMode) {
+      try {
+        await api(`/time-entries/${activeEntry.id}`, 'PATCH', {
+          description,
+          technicianNotes: notes,
+          startTime: updatedStartTime,
+          ...(updatedEndTime ? { endTime: updatedEndTime } : {}),
+        });
+        setIsEditing(false);
+        setActiveEntry(null);
+        setDescription('');
+        setNotes('');
+        await loadServerTime();
+        onServerTimeChanged?.();
+        toast({
+          title: "Tid opdateret",
+          description: "Tidsregistreringen er blevet opdateret.",
+        });
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Tiden blev ikke gemt',
+          description: error instanceof Error ? error.message : 'Serveren gemte ikke ændringen.',
+        });
+      }
+      return;
+    }
+
     try {
       await applyInventoryQuantityChanges(
         diffPartInventoryUsage(activeEntry.partsUsed, partsUsed),
@@ -286,6 +455,14 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
   };
 
   const deleteTimeEntry = (entryId: string) => {
+    if (apiMode) {
+      toast({
+        variant: 'destructive',
+        title: 'Tiden blev ikke slettet',
+        description: 'Sletning af tidsregistreringer er ikke tilgængelig på serveren.',
+      });
+      return;
+    }
     setEntryToDelete(entryId);
     setShowDeleteDialog(true);
   };
@@ -324,6 +501,14 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
   };
 
   const approveTimeEntry = (entry: TimeEntry) => {
+    if (apiMode) {
+      toast({
+        variant: 'destructive',
+        title: 'Tiden blev ikke godkendt',
+        description: 'Godkendelse fra maskinsiden gemmes ikke på serveren.',
+      });
+      return;
+    }
     if (!user) return;
     const updated: TimeEntry = {
       ...entry,
@@ -339,6 +524,14 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
   };
 
   const rejectTimeEntry = (entry: TimeEntry) => {
+    if (apiMode) {
+      toast({
+        variant: 'destructive',
+        title: 'Tiden blev ikke afvist',
+        description: 'Afvisning fra maskinsiden gemmes ikke på serveren.',
+      });
+      return;
+    }
     if (!user) return;
     const updated: TimeEntry = {
       ...entry,
@@ -354,16 +547,20 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
   };
 
   const isLeaderOrAdmin = hasPermission('admin') || hasPermission('leader');
-  const canStartTime =
-    hasPermission('admin') ||
-    hasPermission('leader') ||
-    hasPermission('mechanic') ||
-    hasPermission('technician') ||
-    hasPermission('blacksmith') ||
-    hasPermission('lagermand');
+  const canStartTime = apiMode
+    ? Boolean(user && ['admin', 'mechanic', 'technician', 'blacksmith', 'lagermand'].includes(user.role))
+    : (
+      hasPermission('admin') ||
+      hasPermission('leader') ||
+      hasPermission('mechanic') ||
+      hasPermission('technician') ||
+      hasPermission('blacksmith') ||
+      hasPermission('lagermand')
+    );
 
   const canEditEntry = (entry: TimeEntry) => {
     if (!user) return false;
+    if (apiMode) return entry.userId === user.id;
     if (isLeaderOrAdmin) return true;
     return entry.userId === user.id || entry.userName === user.name;
   };
@@ -375,6 +572,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
   };
 
   const canApproveEntry = (entry: TimeEntry) => {
+    if (apiMode) return false;
     return isLeaderOrAdmin && entry.status === 'completed';
   };
 
@@ -386,9 +584,14 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
           <span>
             Registrer arbejdstid på {equipmentType === 'crane' ? 'kran' : equipmentType === 'winch' ? 'spil' : 'lastbil'}.
           </span>
-          <Link to="/tidsregistrering" className="text-primary hover:underline text-sm font-medium">
-            Gå til samlet tidsregistrering →
-          </Link>
+          {!apiMode && (
+            <Link to="/tidsregistrering" className="text-primary hover:underline text-sm font-medium">
+              Gå til samlet tidsregistrering →
+            </Link>
+          )}
+          {apiMode && !canStartTime && (
+            <span className="text-sm text-muted-foreground">Kun teknikere kan starte tiden på serveren.</span>
+          )}
         </CardDescription>
       </CardHeader>
       
@@ -440,11 +643,13 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
               />
             </div>
 
-            <PartsManager
-              parts={partsUsed}
-              onPartsChange={setPartsUsed}
-              machineId={machineId}
-            />
+            {!apiMode && (
+              <PartsManager
+                parts={partsUsed}
+                onPartsChange={setPartsUsed}
+                machineId={machineId}
+              />
+            )}
           </div>
         )}
 
@@ -506,11 +711,13 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
               />
             </div>
 
-            <PartsManager
-              parts={partsUsed}
-              onPartsChange={setPartsUsed}
-              machineId={machineId}
-            />
+            {!apiMode && (
+              <PartsManager
+                parts={partsUsed}
+                onPartsChange={setPartsUsed}
+                machineId={machineId}
+              />
+            )}
 
             <div className="flex gap-2">
               <Button 
@@ -608,14 +815,16 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
                             >
                               <Edit className="h-4 w-4" />
                             </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => deleteTimeEntry(entry.id)}
-                              title="Slet"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                            {!apiMode && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => deleteTimeEntry(entry.id)}
+                                title="Slet"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            )}
                           </>
                         )}
                       </div>
@@ -623,7 +832,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({
                   </div>
                 ))}
             </div>
-            {timeEntries.filter(e => e.status !== 'active' && !e.archived).length > 5 && (
+            {!apiMode && timeEntries.filter(e => e.status !== 'active' && !e.archived).length > 5 && (
               <Link to="/tidsregistrering" className="text-sm text-primary hover:underline block text-center pt-2">
                 Se alle tidsregistreringer ({timeEntries.filter(e => e.status !== 'active' && !e.archived).length})
               </Link>

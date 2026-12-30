@@ -31,11 +31,17 @@ import MachineNotFound from '@/components/machine/MachineNotFound';
 import MachineEditForm from '@/components/machine/MachineEditForm';
 import Machine3DViewer from '@/components/machine/Machine3DViewer';
 import TimeTracking from '@/components/machine/TimeTracking';
+import MachineTimeEntryHistory from '@/components/machine/MachineTimeEntryHistory';
 
 // Data & Hooks
 import { mockMachines } from '@/data/mockData';
 import { useAuth } from '@/hooks/useAuth';
 import { useMachines } from '@/hooks/useMachines';
+import { isApiConfigured } from '@/lib/apiClient';
+import { api } from '@/lib/publicQr';
+import { ApiMachine, mapApiMachine, persistableMachinePatch } from '@/lib/mapApiMachine';
+import PublicProfileEditor from '@/components/public-qr/PublicProfileEditor';
+import QrCodeManagerCard from '@/components/public-qr/QrCodeManagerCard';
 import { Document, Machine, OilType, ServiceRecord, Task, LubricationRecord, EquipmentType, MaintenanceSchedule, TimeEntry, PayrollEntry } from '@/types';
 import { addDays, format } from 'date-fns';
 
@@ -44,7 +50,7 @@ const MachineDetail = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { isAuthenticated, user, hasPermission } = useAuth();
-  const { getMachine, updateTask, updateMachine, deleteMachine } = useMachines();
+  const { getMachine, updateTask, updateMachine, deleteMachine, ready } = useMachines();
   const [selectedEquipmentType, setSelectedEquipmentType] = useState<string>('truck');
   const [machineDocuments, setMachineDocuments] = useState<Document[]>([]);
   const [machineOils, setMachineOils] = useState<OilType[]>([]);
@@ -60,11 +66,27 @@ const MachineDetail = () => {
   const [show3DDialog, setShow3DDialog] = useState(false);
   const [processingAction, setProcessingAction] = useState(false);
   const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
+  const [timeHistoryKey, setTimeHistoryKey] = useState(0);
+  const apiRecordsUnavailable = isApiConfigured();
   
   const isMobile = useIsMobile();
 
+  const refuseUnsavedApiWrite = () => {
+    if (!apiRecordsUnavailable) return false;
+    toast({
+      variant: "destructive",
+      title: "Registreringen blev ikke gemt",
+      description: "Service, smøring, opgaver, dokumenter og olier gemmes ikke på serveren endnu.",
+    });
+    return true;
+  };
+
   useEffect(() => {
     const loadMachine = async () => {
+      if (!ready) {
+        setLoading(true);
+        return;
+      }
       setLoading(true);
       setNotFound(false);
       
@@ -75,6 +97,14 @@ const MachineDetail = () => {
         
         // Try to find the machine with the exact ID first
         let foundMachine = getMachine(id || '');
+
+        if (isApiConfigured() && id) {
+          try {
+            foundMachine = mapApiMachine(await api<ApiMachine>(`/machines/${encodeURIComponent(id)}`));
+          } catch {
+            foundMachine = undefined;
+          }
+        }
         
         // If not found and we have a timestamp, try without it
         if (!foundMachine && timestamp) {
@@ -117,7 +147,7 @@ const MachineDetail = () => {
     };
     
     loadMachine();
-  }, [id, isAuthenticated]);
+  }, [id, isAuthenticated, ready, getMachine]);
 
   useEffect(() => {
     if (machineState) {
@@ -133,6 +163,8 @@ const MachineDetail = () => {
       
       if (machineState.maintenanceSchedules && machineState.maintenanceSchedules.length > 0) {
         setMaintenanceSchedules(machineState.maintenanceSchedules);
+      } else if (apiRecordsUnavailable) {
+        setMaintenanceSchedules([]);
       } else {
         const defaultSchedules: MaintenanceSchedule[] = [];
         
@@ -206,6 +238,7 @@ const MachineDetail = () => {
   }, [updateMachine]);
   
   const handleServiceSubmit = (data: { equipmentType: string; description: string; issues?: string }) => {
+    if (refuseUnsavedApiWrite()) return;
     const newServiceRecord: ServiceRecord = {
       id: `service-${Date.now()}`,
       date: new Date().toISOString(),
@@ -242,6 +275,7 @@ const MachineDetail = () => {
     date: string;
     performedBy: string;
   }) => {
+    if (refuseUnsavedApiWrite()) return;
     const newLubricationRecord: LubricationRecord = {
       id: `lubrication-${Date.now()}`,
       date: data.date,
@@ -358,6 +392,7 @@ const MachineDetail = () => {
   };
   
   const handleTaskSubmit = (task: Task) => {
+    if (refuseUnsavedApiWrite()) return;
     setTasksState(prevTasks => [task, ...prevTasks]);
     
     setMachineState(prevState => {
@@ -380,6 +415,7 @@ const MachineDetail = () => {
   };
   
   const handleTaskComplete = (taskId: string, completedBy: string) => {
+    if (refuseUnsavedApiWrite()) return;
     if (processingAction) return;
     
     try {
@@ -433,6 +469,7 @@ const MachineDetail = () => {
   };
 
   const handleTaskUpdate = (updatedTask: Task) => {
+    if (refuseUnsavedApiWrite()) return;
     if (processingAction || !machineState) return;
     
     try {
@@ -478,6 +515,7 @@ const MachineDetail = () => {
   };
   
   const handleDocumentAdd = (newDocument: Document) => {
+    if (refuseUnsavedApiWrite()) return;
     setMachineDocuments(prevDocs => [newDocument, ...prevDocs]);
     
     setMachineState(prevState => {
@@ -500,6 +538,7 @@ const MachineDetail = () => {
   };
 
   const handleDocumentsAdd = (newDocuments: Document[]) => {
+    if (refuseUnsavedApiWrite()) return;
     if (newDocuments.length === 0) return;
     setMachineDocuments(prevDocs => [...newDocuments, ...prevDocs]);
     
@@ -523,6 +562,7 @@ const MachineDetail = () => {
   };
   
   const handleDocumentUpdate = (updatedDocument: Document) => {
+    if (refuseUnsavedApiWrite()) return;
     setMachineDocuments(prevDocs => 
       prevDocs.map(doc => 
         doc.id === updatedDocument.id ? updatedDocument : doc
@@ -553,6 +593,7 @@ const MachineDetail = () => {
   };
   
   const handleOilAdd = (oilData: OilType) => {
+    if (refuseUnsavedApiWrite()) return;
     setMachineOils(prevOils => [oilData, ...prevOils]);
     
     setMachineState(prevState => {
@@ -619,6 +660,30 @@ const MachineDetail = () => {
     if (!updatedMachine.images) {
       updatedMachine.images = [];
     }
+
+    if (apiRecordsUnavailable && machineState) {
+      const collectionChanged = (['serviceHistory', 'lubricationHistory', 'tasks', 'documents', 'oils', 'maintenanceSchedules'] as const)
+        .some((key) => JSON.stringify(machineState[key] || []) !== JSON.stringify(updatedMachine[key] || []));
+      const persistableChanged = persistableMachinePatch({
+        name: updatedMachine.name !== machineState.name ? updatedMachine.name : undefined,
+        model: updatedMachine.model !== machineState.model ? updatedMachine.model : undefined,
+        brand: updatedMachine.brand !== machineState.brand ? updatedMachine.brand : undefined,
+        serialNumber: updatedMachine.serialNumber !== machineState.serialNumber ? updatedMachine.serialNumber : undefined,
+        status: updatedMachine.status !== machineState.status ? updatedMachine.status : undefined,
+        description: updatedMachine.description !== machineState.description ? updatedMachine.description : undefined,
+        location: JSON.stringify(updatedMachine.location || null) !== JSON.stringify(machineState.location || null) ? updatedMachine.location : undefined,
+        coordinates: JSON.stringify(updatedMachine.coordinates || null) !== JSON.stringify(machineState.coordinates || null) ? updatedMachine.coordinates : undefined,
+        year: updatedMachine.year !== machineState.year ? updatedMachine.year : undefined,
+        equipment: JSON.stringify(updatedMachine.equipment || []) !== JSON.stringify(machineState.equipment || []) ? updatedMachine.equipment : undefined,
+        images: JSON.stringify(updatedMachine.images || []) !== JSON.stringify(machineState.images || []) ? updatedMachine.images : undefined,
+        models3D: JSON.stringify(updatedMachine.models3D || []) !== JSON.stringify(machineState.models3D || []) ? updatedMachine.models3D : undefined,
+        editPermissions: JSON.stringify(updatedMachine.editPermissions || []) !== JSON.stringify(machineState.editPermissions || []) ? updatedMachine.editPermissions : undefined,
+      });
+      if (collectionChanged && !persistableChanged) {
+        refuseUnsavedApiWrite();
+        return;
+      }
+    }
     
     setMachineState(updatedMachine);
     updateMachineInStorage(updatedMachine);
@@ -667,6 +732,16 @@ const MachineDetail = () => {
           machine={machineState} 
           onUpdateMachine={handleUpdateMachine}
         />
+
+        {apiRecordsUnavailable && user?.capabilities?.readTimeEntries && machineState && (
+          <div className="mt-6">
+            <MachineTimeEntryHistory
+              machineId={machineState.id}
+              readAllTimeEntries={Boolean(user.capabilities.readAllTimeEntries)}
+              refreshKey={timeHistoryKey}
+            />
+          </div>
+        )}
         
         {/* Check if TimeTracking should be shown */}
         {user && ['mechanic','technician','blacksmith','admin','leader','lagermand'].includes(user.role) ? (
@@ -676,6 +751,7 @@ const MachineDetail = () => {
               equipmentType={selectedEquipmentType as EquipmentType}
               onTimeEntryUpdate={handleTimeEntryUpdate}
               onTimeEntryDelete={handleTimeEntryDelete}
+              onServerTimeChanged={() => setTimeHistoryKey((key) => key + 1)}
             />
             <MachineDetailTabs
               machine={machineState}
@@ -695,6 +771,7 @@ const MachineDetail = () => {
               onDocumentsAdd={handleDocumentsAdd}
               onDocumentUpdate={handleDocumentUpdate}
               onOilAdd={handleOilAdd}
+              writesDisabled={apiRecordsUnavailable}
             />
           </div>
         ) : (
@@ -717,6 +794,7 @@ const MachineDetail = () => {
               onDocumentsAdd={handleDocumentsAdd}
               onDocumentUpdate={handleDocumentUpdate}
               onOilAdd={handleOilAdd}
+              writesDisabled={apiRecordsUnavailable}
             />
           </div>
         )}
@@ -727,6 +805,12 @@ const MachineDetail = () => {
           </div>
         )}
         <MachineInfoCards machine={machineState} />
+        {isApiConfigured() && user?.capabilities?.managePublicQr && machineState && (
+          <div className="mt-6 space-y-6">
+            <QrCodeManagerCard machine={machineState} />
+            <PublicProfileEditor machineId={machineState.id} />
+          </div>
+        )}
       </main>
       
       <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>

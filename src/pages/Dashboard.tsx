@@ -37,6 +37,8 @@ import QRScanner from '@/components/QRScanner';
 import { Machine, Task } from '@/types';
 import { mockUsers } from '@/data/mockData';
 import { toast } from "@/components/ui/use-toast";
+import { isApiConfigured } from '@/lib/apiClient';
+import { refuseUnsavedApiTaskWrite } from '@/lib/apiTaskWrite';
 
 const Dashboard = () => {
   const { user, hasPermission } = useAuth();
@@ -49,7 +51,7 @@ const Dashboard = () => {
   const [viewMode, setViewMode] = useState<'grid' | 'map'>('grid');
   const [selectedMachine, setSelectedMachine] = useState<Machine | null>(null);
   
-  const { machines, updateTask, addTask, addMachine, deleteMachine } = useMachines();
+  const { machines, updateTask, addTask, addMachine, deleteMachine, ready } = useMachines();
   
   const [showAddMachineDialog, setShowAddMachineDialog] = useState(false);
   const [machineToDelete, setMachineToDelete] = useState<Machine | null>(null);
@@ -90,10 +92,12 @@ const Dashboard = () => {
   };
 
   const handleTaskUpdateFromDialog = (updatedTask: Task) => {
+    if (refuseUnsavedApiTaskWrite()) return false;
     if (dashboardMachine) {
       updateTask(dashboardMachine.id, updatedTask.id, updatedTask);
       setDashboardTask(updatedTask);
     }
+    return true;
   };
   
   const filteredMachines = machines.filter(machine => 
@@ -110,16 +114,22 @@ const Dashboard = () => {
     }
   };
 
-  const handleAddMachine = (newMachine: Machine) => {
-    addMachine(newMachine);
-    setShowAddMachineDialog(false);
-    
-    navigate(`/machine/${newMachine.id}`);
-    
-    toast({
-      title: "Maskine tilføjet",
-      description: `${newMachine.name} er blevet tilføjet til systemet.`,
-    });
+  const handleAddMachine = async (newMachine: Machine) => {
+    try {
+      const created = await addMachine(newMachine);
+      setShowAddMachineDialog(false);
+      navigate(`/machine/${created.id}`);
+      toast({
+        title: "Maskine tilføjet",
+        description: `${created.name} er blevet tilføjet til systemet.`,
+      });
+    } catch {
+      toast({
+        variant: "destructive",
+        title: "Kunne ikke oprette maskinen",
+        description: "Maskinen blev ikke gemt. Prøv igen.",
+      });
+    }
   };
 
   const handleDeleteMachine = (machine: Machine) => {
@@ -169,6 +179,7 @@ const Dashboard = () => {
     <div className="min-h-screen flex flex-col bg-background">
       <main className="flex-1">
         <div className="page-container">
+          {!ready && <p className="text-muted-foreground mb-4">Henter maskiner…</p>}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
             <div>
               <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
@@ -343,6 +354,11 @@ const Dashboard = () => {
               </TabsContent>
 
               <TabsContent value="tasks" className="space-y-4">
+                {isApiConfigured() && (
+                  <p className="text-sm text-muted-foreground">
+                    Opgaver kan ikke redigeres eller fuldføres, når API er slået til. Ændringer bliver ikke gemt.
+                  </p>
+                )}
                 <div className="flex gap-2 mb-4">
                   <Button
                     variant={taskViewMode === 'machine' ? 'default' : 'outline'}
@@ -363,7 +379,9 @@ const Dashboard = () => {
                   <TaskOverview 
                     machines={machines} 
                     onTaskUpdate={(updatedTask, machineId) => {
+                      if (refuseUnsavedApiTaskWrite()) return false;
                       updateTask(machineId, updatedTask.id, updatedTask);
+                      return true;
                     }}
                   />
                 ) : (
@@ -447,9 +465,7 @@ const Dashboard = () => {
             setDashboardTask(null);
             setDashboardMachine(null);
           }}
-          onTaskUpdate={(updatedTask) => {
-            handleTaskUpdateFromDialog(updatedTask);
-          }}
+          onTaskUpdate={(updatedTask) => handleTaskUpdateFromDialog(updatedTask)}
         />
       )}
     </div>
