@@ -77,6 +77,12 @@ const partRowMatches = (row: UninvoicedMatchRow, item: InvoiceSourceHint) => {
   return samePartName(row, item);
 };
 
+const groupedPartKey = (item: InvoiceSourceHint) =>
+  item.timeEntryId && item.inventoryPartId ? `${item.timeEntryId}:${item.inventoryPartId}` : null;
+
+const isFallbackPartRow = (row: UninvoicedMatchRow) =>
+  Boolean(row.source?.timeEntryPartId) && !row.source?.stockMovementId;
+
 const offerSaleRows = (rows: UninvoicedMatchRow[], offerId: string) =>
   rows.filter((row) => isSaleRow(row) && row.source?.offerId === offerId);
 
@@ -113,14 +119,33 @@ export const selectInvoiceSources = (
 
   const used = new Set<string>();
   const matched: UninvoicedMatchRow[] = [];
+  const groupedParts = new Set<string>();
   for (const item of items) {
     if (item.partId) {
-      const fresh = rows.filter((row) => partRowMatches(row, item) && !used.has(row.id));
+      const ownFallback = rows.filter(
+        (row) =>
+          !used.has(row.id) &&
+          isFallbackPartRow(row) &&
+          (row.source?.timeEntryPartId === item.partId || row.source?.sourceId === item.partId)
+      );
+      if (ownFallback.length) {
+        for (const row of ownFallback) {
+          used.add(row.id);
+          matched.push(row);
+        }
+        continue;
+      }
+      const groupKey = groupedPartKey(item);
+      if (groupKey && groupedParts.has(groupKey)) continue;
+      const fresh = rows.filter(
+        (row) => partRowMatches(row, item) && !used.has(row.id) && Boolean(row.source?.stockMovementId)
+      );
       if (!fresh.length) return { matched: [], complete: false };
       for (const row of fresh) {
         used.add(row.id);
         matched.push(row);
       }
+      if (groupKey) groupedParts.add(groupKey);
       continue;
     }
     const keys = lineKeys(item);

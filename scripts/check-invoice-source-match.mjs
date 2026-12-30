@@ -68,11 +68,59 @@ assert.equal(twoPartsOneReady.complete, false);
 assert.equal(twoPartsOneReady.matched.length, 0);
 
 const sharedPartSource = selectInvoiceSources(rows, [
-  { type: 'part', timeEntryId: timeId, partId, inventoryPartId, description: 'Filter', quantity: 2 },
+  { type: 'part', timeEntryId: timeId, partId, inventoryPartId, description: 'Filter', quantity: 1 },
   { type: 'part', timeEntryId: timeId, partId: otherPartId, inventoryPartId, description: 'Filter', quantity: 2 },
 ]);
-assert.equal(sharedPartSource.complete, false);
-assert.equal(sharedPartSource.matched.length, 0);
+assert.equal(sharedPartSource.complete, true);
+assert.deepEqual(sharedPartSource.matched.map((row) => row.id), [materialItemId]);
+
+const groupedLotId = '35353535-3535-4353-8353-353535353535';
+const groupedLotItemId = '79797979-7979-4797-8797-797979797979';
+const oneLineTwoLots = selectInvoiceSources(
+  [
+    ...rows,
+    {
+      id: groupedLotItemId,
+      quantity: 1,
+      description: 'Filter',
+      source: {
+        sourceId: groupedLotId,
+        stockMovementId: groupedLotId,
+        timeEntryId: timeId,
+        timeEntryPartId: null,
+        inventoryPartId,
+      },
+    },
+  ],
+  [{ type: 'part', timeEntryId: timeId, partId, inventoryPartId, description: 'Filter', quantity: 3 }]
+);
+assert.equal(oneLineTwoLots.complete, true);
+assert.deepEqual(oneLineTwoLots.matched.map((row) => row.id).sort(), [groupedLotItemId, materialItemId].sort());
+
+const fallbackPartId = '24242424-2424-4242-8242-242424242424';
+const otherFallbackPartId = '25252525-2525-4252-8252-252525252525';
+const fallbackItemId = '71717171-7171-4171-8171-717171717171';
+const otherFallbackItemId = '72727272-7272-4272-8272-727272727272';
+const fallbackRows = [
+  {
+    id: fallbackItemId,
+    quantity: 1,
+    description: 'Filter',
+    source: { sourceId: fallbackPartId, timeEntryPartId: fallbackPartId, timeEntryId: timeId },
+  },
+  {
+    id: otherFallbackItemId,
+    quantity: 2,
+    description: 'Filter',
+    source: { sourceId: otherFallbackPartId, timeEntryPartId: otherFallbackPartId, timeEntryId: timeId },
+  },
+];
+const fallbackMatch = selectInvoiceSources(fallbackRows, [
+  { type: 'part', timeEntryId: timeId, partId: fallbackPartId, inventoryPartId, description: 'Filter', quantity: 1 },
+  { type: 'part', timeEntryId: timeId, partId: otherFallbackPartId, inventoryPartId, description: 'Filter', quantity: 2 },
+]);
+assert.equal(fallbackMatch.complete, true);
+assert.deepEqual(fallbackMatch.matched.map((row) => row.id).sort(), [fallbackItemId, otherFallbackItemId].sort());
 
 const twoPartsReady = selectInvoiceSources(
   [

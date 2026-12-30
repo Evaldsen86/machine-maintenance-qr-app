@@ -470,7 +470,6 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
   };
 
   const generateInvoice = async (invoice: Invoice) => {
-    if (refuseUnsavedApiTaskWrite()) return;
     const saved = await addInvoice({
       ...invoice,
       taskId: task.id,
@@ -481,7 +480,9 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       invoiceId: saved.id,
       status: 'invoiced'
     };
-    if ((await onTaskUpdate(updatedTask)) === false) return;
+    if ((await onTaskUpdate(updatedTask)) === false) {
+      throw new Error('Fakturaen blev oprettet, men opgaven blev ikke markeret som faktureret.');
+    }
 
     setShowInvoiceDialog(false);
     toast({
