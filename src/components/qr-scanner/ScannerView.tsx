@@ -3,6 +3,8 @@ import { BrowserQRCodeReader, IScannerControls } from '@zxing/browser';
 import { toast } from '@/components/ui/use-toast';
 import { Button } from '@/components/ui/button';
 import { Camera, CameraOff } from 'lucide-react';
+import { isDemoMode } from '@/lib/appMode';
+import { parsePublicQrToken } from '@/lib/publicQr';
 
 interface ScannerViewProps {
   onScan: (result: string) => void;
@@ -30,8 +32,15 @@ export const ScannerView: React.FC<ScannerViewProps> = ({ onScan }) => {
           videoRef.current,
           (result) => {
             if (result) {
+              const text = result.getText();
+              if (parsePublicQrToken(text)) {
+                stopScanner();
+                onScan(text);
+                return;
+              }
               try {
-                const data = JSON.parse(result.getText());
+                if (!isDemoMode) throw new Error('Not a public QR link');
+                const data = JSON.parse(text);
                 if (!data || data.id == null) throw new Error('Missing machine id');
                 onScan(String(data.id));
                 stopScanner();

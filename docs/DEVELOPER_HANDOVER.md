@@ -4,6 +4,8 @@ Prepared 29 December 2026 from `main` at `1b8a909` (6 August 2026). Where older 
 
 Related: [Module matrix](MODULE_READINESS_MATRIX.md) · [Invoicing](INVOICE_TRACEABILITY_REVIEW.md) · [Tasks](DEVELOPER_TASK_LIST.md) · [Pilot](INTERNAL_PILOT_PLAN.md) · [Cleanup](LEGACY_CLEANUP_PLAN.md) · [KPI](KPI_ROADMAP.md) · [AI](AI_ASSISTANTS_ROADMAP.md) · [Demo guide (Danish)](DEMO_GUIDE.md)
 
+> **Update, 30 December 2026.** Public QR access, removal of the hardcoded credential and auth fallbacks, and the switch of `npm start` to the PostgreSQL backend are implemented. See [PUBLIC_QR_ACCESS_DESIGN.md](PUBLIC_QR_ACCESS_DESIGN.md) and [ROADMAP.md](ROADMAP.md). Sections 4–9 below describe the state before that update.
+
 ## 1. Summary
 
 Maskiina.gl is a CMMS and operations platform for workshops and service companies, first for internal use at Saffiorfik and later for other companies. It should be self-hosted.
@@ -21,11 +23,11 @@ They meet only at login and one settings panel. The prototype is suitable for a 
 |---|---|---|
 | Frontend: React 18, TypeScript, Vite, react-router, shadcn | `src/` | Active |
 | Browser storage hooks | `src/hooks/useMachines.ts`, `useInventory.ts`, `useInvoices.ts`, `src/utils/timeEntryUtils.ts` | Active |
-| API client | `src/lib/apiClient.ts` | Login and notification settings only |
+| API client | `src/lib/apiClient.ts` | Login, machines, QR and settings |
 | Target backend: Express, Prisma, Zod, JWT | `backend/src/` (`/api/v1`) | Runs after the fixes here |
-| Schema and migrations | `database/prisma/` | 26 models, 2 migrations |
-| Legacy Express + MongoDB | `backend/server.js` and siblings | Still the default `npm start`; unused by UI |
-| Legacy Supabase | `src/lib/supabase.ts`, `supabase/` | Two call sites |
+| Schema and migrations | `database/prisma/` | 29 models, 3 migrations |
+| Legacy Express + MongoDB | `backend/server.js` and siblings | Only under `start:legacy`; unused by UI |
+| Legacy Supabase | `src/lib/supabase.ts`, `supabase/` | One live call site |
 | Docker / nginx | `docker-compose.yml`, `Dockerfile`, `backend/Dockerfile`, `docker/nginx.conf` | Skeleton, not functional |
 | CI | `.github/workflows/deploy.yml` | Vercel only, no tests |
 
@@ -37,14 +39,14 @@ History: prototype 2025–2026; audit and architecture decision June 2026; Phase
 
 ```bash
 npm install
-npm run dev        # http://localhost:8081
+npm run demo       # http://localhost:8081
 ```
 
-Leave `VITE_API_URL` unset for the demo. Supabase variables are no longer required.
+Leave `VITE_API_URL` unset for the demo. Demo mode exists only on the dev server. Supabase variables are no longer required.
 
 ### Backend on an isolated database
 
-Until P0-2 is approved, apply migrations from a temporary copy without the byte-order mark:
+Until P0-2 is approved, `npm run prisma:migrate:local` applies migrations from a temporary copy without the byte-order mark (local databases only):
 
 ```bash
 createdb maskiina_dev
@@ -54,19 +56,17 @@ export JWT_SECRET="$(openssl rand -hex 32)"
 export CORS_ORIGIN="http://localhost:8081"
 npm run prisma:generate
 
-cp -r ../database/prisma /tmp/maskiina-prisma
-sed -i '1s/^\xEF\xBB\xBF//' /tmp/maskiina-prisma/migrations/20250701120000_phase6a_init/migration.sql
-npx prisma migrate deploy --schema /tmp/maskiina-prisma/schema.prisma
-
-npm run seed:v1    # development only; resets seeded passwords
-npm run start:v1   # http://localhost:3000/api/v1/health
+npm run prisma:migrate:local
+export SEED_PASSWORD="<choose at least 12 characters>"
+npm run seed:v1    # keeps existing passwords on rerun
+npm start          # http://localhost:3000/api/v1/health
 ```
 
-To connect the UI, set `VITE_API_URL=http://localhost:3000/api/v1`. Integration tests: `RUN_PHASE6A_DB_TESTS=true npm run test:db`. The variables must be exported in the shell; `backend/.env` alone leaves the tests skipped. Never point tests at a real database.
+To connect the UI, set `VITE_API_URL=http://localhost:3000/api/v1` and run `npm run dev`. Only API-backed screens are shown in that mode. Integration tests: `RUN_PHASE6A_DB_TESTS=true npm run test:db`. The variables must be exported in the shell; `backend/.env` alone leaves the tests skipped. Never point tests at a real database.
 
 ### Docker
 
-Docker was not installed in the review environment, so these findings come from reading the files. The backend image starts the legacy Mongo server; the Prisma schema is outside the build context; nginx serves its default page and strips `/api`; there is no TLS listener; `VITE_API_URL` is passed at runtime although Vite needs it at build time; database ports are published. After P0-5: `docker compose config && docker compose up --build && docker compose logs -f backend`.
+Docker was not installed in the review environment, so these findings come from reading the files. The backend image now targets the v1 server and includes the Prisma schema (unverified); nginx serves its default page and strips `/api`; there is no TLS listener; `VITE_API_URL` is passed at runtime although Vite needs it at build time; database ports are published. After P0-5: `docker compose config && docker compose up --build && docker compose logs -f backend`.
 
 ## 4. Verification results
 

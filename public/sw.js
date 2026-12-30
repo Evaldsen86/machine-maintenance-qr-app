@@ -131,6 +131,10 @@ const getBlobFromDB = async (modelId) => {
 
 // Fetch event - serve from cache, then network
 self.addEventListener('fetch', (event) => {
+  // API responses and public QR pages must never be cached.
+  const { pathname } = new URL(event.request.url);
+  if (pathname.includes('/api/') || pathname.startsWith('/q/') || event.request.headers.has('authorization')) return;
+
   // Special handling for model URLs
   if (event.request.url.includes('model3d_') || 
       event.request.url.endsWith('.glb') || 

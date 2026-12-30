@@ -1,26 +1,23 @@
 #
-# Backend Dockerfile (skeleton)
-# -----------------------------
-# This builds/runs the existing Express server in `backend/server.js`.
-# No business logic changes are included.
+# Backend Dockerfile for the PostgreSQL (Prisma) API.
+# Build from the repository root: docker build -f backend/Dockerfile .
+# Not verified with Docker yet; see docs/DEVELOPER_TASK_LIST.md P0-5.
 #
-
 FROM node:20-alpine
 
-WORKDIR /app
+RUN apk add --no-cache openssl
 
-# Install dependencies
-COPY package*.json ./
+WORKDIR /app/backend
+
+COPY backend/package*.json ./
 RUN npm ci
 
-# Copy backend source
-COPY . .
+COPY database/prisma /app/database/prisma
+RUN npx prisma generate --schema /app/database/prisma/schema.prisma
+
+COPY backend/src ./src
 
 ENV NODE_ENV=production
-
-# The existing server listens on PORT (default 5000 in server.js)
-# For self-hosting we set PORT via docker-compose.
 EXPOSE 3000
 
-CMD ["node", "server.js"]
-
+CMD ["node", "src/server.js"]

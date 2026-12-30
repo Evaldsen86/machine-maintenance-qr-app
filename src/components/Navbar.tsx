@@ -34,13 +34,13 @@ import {
   Clock
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
-import { canRegisterTime } from '@/utils/rolePermissions';
+import { canRegisterTime as demoCanRegisterTime, canAccessInventory as demoCanAccessInventory, canAccessInvoices as demoCanAccessInvoices } from '@/utils/rolePermissions';
+import { isDemoMode } from '@/lib/appMode';
 
-const canAccessInventory = (role: string | undefined) =>
-  role === 'admin' || role === 'leader' || role === 'lagermand';
-
-const canAccessInvoices = (role: string | undefined) =>
-  role === 'admin' || role === 'leader' || role === 'lagermand';
+// Prototype modules are only reachable in local demo mode.
+const canRegisterTime = (role?: string) => isDemoMode && demoCanRegisterTime(role);
+const canAccessInventory = (role?: string) => isDemoMode && demoCanAccessInventory(role);
+const canAccessInvoices = (role?: string) => isDemoMode && demoCanAccessInvoices(role);
 import { useIsMobile } from '@/hooks/use-mobile';
 import QRScanner from './QRScanner';
 
@@ -50,6 +50,8 @@ const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const [showQRScanner, setShowQRScanner] = useState(false);
   const isMobile = useIsMobile();
+  const canOpenSettings = isAuthenticated && (user?.role === 'admin' || Boolean(user?.capabilities?.managePublicQr));
+  const homeLabel = isDemoMode ? 'Dashboard' : 'Maskiner';
 
   const isActive = (path: string) => {
     return location.pathname === path;
@@ -100,7 +102,7 @@ const Navbar: React.FC = () => {
       <header className="sticky top-0 z-40 w-full border-b bg-background/95 backdrop-blur">
         <div className="container flex h-16 items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
-            <Sheet>
+            {isAuthenticated && <Sheet>
               <SheetTrigger asChild>
                 <Button variant="ghost" size="icon" className="md:hidden">
                   <Menu className="h-5 w-5" />
@@ -122,7 +124,7 @@ const Navbar: React.FC = () => {
                       }`}
                     >
                       <Home className="h-4 w-4" />
-                      Dashboard
+                      {homeLabel}
                     </Link>
                   </SheetClose>
                   <SheetClose asChild>
@@ -194,7 +196,7 @@ const Navbar: React.FC = () => {
                       </SheetClose>
                     </>
                   )}
-                  {(user?.role === 'driver' || user?.role === 'admin' || user?.role === 'mechanic' || user?.role === 'technician') && (
+                  {isDemoMode && (user?.role === 'driver' || user?.role === 'admin' || user?.role === 'mechanic' || user?.role === 'technician') && (
                     <SheetClose asChild>
                       <Link 
                         to="/elearning" 
@@ -209,7 +211,7 @@ const Navbar: React.FC = () => {
                       </Link>
                     </SheetClose>
                   )}
-                  {isAuthenticated && user?.role === 'admin' && (
+                  {canOpenSettings && (
                     <>
                       <SheetClose asChild>
                         <Link 
@@ -224,8 +226,8 @@ const Navbar: React.FC = () => {
                           Indstillinger
                         </Link>
                       </SheetClose>
-                      <SheetClose asChild>
-                        <Link 
+                      {isDemoMode && <SheetClose asChild>
+                        {isDemoMode && <Link 
                           to="/user-management" 
                           className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm ${
                             isActive('/user-management') 
@@ -235,13 +237,13 @@ const Navbar: React.FC = () => {
                         >
                           <UserCog className="h-4 w-4" />
                           Brugere
-                        </Link>
-                      </SheetClose>
+                        </Link>}
+                      </SheetClose>}
                     </>
                   )}
                 </nav>
               </SheetContent>
-            </Sheet>
+            </Sheet>}
             
             <Link to="/" className="flex items-center space-x-2 min-w-0 shrink-0">
               <img src="/responsive-design_4351724.png" alt="Logo" className="h-8 w-8 object-contain shrink-0" />
@@ -258,7 +260,7 @@ const Navbar: React.FC = () => {
                     isActive('/dashboard') ? 'text-primary' : 'text-muted-foreground'
                   }`}
                 >
-                  Dashboard
+                  {homeLabel}
                 </Link>
                 <Button 
                   variant="ghost" 
@@ -321,7 +323,7 @@ const Navbar: React.FC = () => {
                     </Link>
                   </>
                 )}
-                {user && user.role === 'admin' && (
+                {canOpenSettings && (
                   <>
                     <Link 
                       to="/settings" 
@@ -334,7 +336,7 @@ const Navbar: React.FC = () => {
                         Indstillinger
                       </div>
                     </Link>
-                    <Link 
+                    {isDemoMode && <Link 
                       to="/user-management" 
                       className={`text-sm font-medium transition-colors hover:text-primary ${
                         isActive('/user-management') ? 'text-primary' : 'text-muted-foreground'
@@ -344,7 +346,7 @@ const Navbar: React.FC = () => {
                         <UserCog className="h-4 w-4 mr-1" />
                         Brugere
                       </div>
-                    </Link>
+                    </Link>}
                   </>
                 )}
               </>
@@ -370,11 +372,11 @@ const Navbar: React.FC = () => {
                     </div>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => navigate('/profile')}>
+                  {isDemoMode && (<><DropdownMenuItem onClick={() => navigate('/profile')}>
                     <User className="mr-2 h-4 w-4" />
                     <span>Profil</span>
                   </DropdownMenuItem>
-                  <DropdownMenuSeparator />
+                  <DropdownMenuSeparator /></>)}
                   <DropdownMenuItem onClick={handleLogout}>
                     <LogOut className="mr-2 h-4 w-4" />
                     <span>Log ud</span>

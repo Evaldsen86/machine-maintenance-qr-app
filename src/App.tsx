@@ -2,7 +2,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import Index from "./pages/Index";
 import Dashboard from "./pages/Dashboard";
@@ -17,8 +17,16 @@ import Inventory from "./pages/Inventory";
 import Invoices from "./pages/Invoices";
 import Archive from "./pages/Archive";
 import TimeRegistration from "./pages/TimeRegistration";
+import ServerMachines from "./pages/ServerMachines";
+import ServerMachineDetail from "./pages/ServerMachineDetail";
+import ServerSettings from "./pages/ServerSettings";
+import PublicQr from "./pages/PublicQr";
 import { useState } from "react";
 import Navbar from "@/components/Navbar";
+import { isApiConfigured } from "@/lib/apiClient";
+import { isDemoMode } from "@/lib/appMode";
+import { PUBLIC_QR_PREFIX } from "@/lib/publicQr";
+import { canAccessInvoices } from "@/utils/rolePermissions";
 
 // Create a query client with better config for offline/local storage use cases
 const createQueryClient = () => new QueryClient({
@@ -34,54 +42,55 @@ const createQueryClient = () => new QueryClient({
   },
 });
 
-// Protected route component that allows QR access to machine details
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
-  const { isAuthenticated, isPublicAccess } = useAuth();
-  const location = useLocation();
-  
-  // Check if this is a machine detail page with QR param
-  const isMachineDetailPage = location.pathname.startsWith('/machine/');
-  const hasQrParam = new URLSearchParams(location.search).has('qr');
-  
-  // Allow access to machine detail pages with QR param or via public access
-  if (isMachineDetailPage && (hasQrParam || isPublicAccess)) {
-    return <>{children}</>;
+  const { isAuthenticated, isLoading } = useAuth();
+
+  if (isLoading) {
+    return <p className="p-8 text-center text-muted-foreground">Indlæser…</p>;
   }
-  
-  // Otherwise check for authentication
   if (!isAuthenticated) {
-    // If not logged in, redirect to login
     return <Navigate to="/" replace />;
   }
-  
   return <>{children}</>;
 };
 
-// Admin route component that only allows admin access
-const AdminRoute = ({ children }: { children: React.ReactNode }) => {
-  const { isAuthenticated, hasPermission } = useAuth();
-  
-  if (!isAuthenticated || !hasPermission('admin')) {
-    return <Navigate to="/dashboard" replace />;
-  }
-  
-  return <>{children}</>;
-};
+const RoleRoute = ({ allowed, children }: { allowed: boolean; children: React.ReactNode }) => (
+  <ProtectedRoute>{allowed ? children : <Navigate to="/dashboard" replace />}</ProtectedRoute>
+);
+
+const AdminRoute = ({ children }: { children: React.ReactNode }) => (
+  <RoleRoute allowed={useAuth().hasPermission('admin')}>{children}</RoleRoute>
+);
 
 // Inventory route - lagermand, leader, admin
-const InventoryRoute = ({ children }: { children: React.ReactNode }) => {
-  const { isAuthenticated, hasPermission } = useAuth();
-  
-  if (!isAuthenticated || !hasPermission('lagermand')) {
-    return <Navigate to="/dashboard" replace />;
-  }
-  
-  return <>{children}</>;
-};
+const InventoryRoute = ({ children }: { children: React.ReactNode }) => (
+  <RoleRoute allowed={useAuth().hasPermission('lagermand')}>{children}</RoleRoute>
+);
 
-const AppRoutes = () => {
+const InvoiceRoute = ({ children }: { children: React.ReactNode }) => (
+  <RoleRoute allowed={canAccessInvoices(useAuth().user?.role)}>{children}</RoleRoute>
+);
+
+// With a backend, only screens backed by the API are available.
+const ServerRoutes = () => {
+  const { user, hasPermission } = useAuth();
   return (
     <Routes>
+      <Route path="/" element={<Index />} />
+      <Route path="/dashboard" element={<ProtectedRoute><ServerMachines /></ProtectedRoute>} />
+      <Route path="/machine/:id" element={<ProtectedRoute><ServerMachineDetail /></ProtectedRoute>} />
+      <Route path="/settings" element={
+        <RoleRoute allowed={hasPermission('admin') || Boolean(user?.capabilities?.managePublicQr)}>
+          <ServerSettings />
+        </RoleRoute>
+      } />
+      <Route path="*" element={<ProtectedRoute><Navigate to="/dashboard" replace /></ProtectedRoute>} />
+    </Routes>
+  );
+};
+
+const DemoRoutes = () => (
+  <Routes>
       <Route path="/" element={<Index />} />
       <Route path="/dashboard" element={
         <ProtectedRoute>
@@ -114,14 +123,14 @@ const AppRoutes = () => {
         </InventoryRoute>
       } />
       <Route path="/invoices" element={
-        <ProtectedRoute>
+        <InvoiceRoute>
           <Invoices />
-        </ProtectedRoute>
+        </InvoiceRoute>
       } />
       <Route path="/arkiv" element={
-        <ProtectedRoute>
+        <InvoiceRoute>
           <Archive />
-        </ProtectedRoute>
+        </InvoiceRoute>
       } />
       <Route path="/tidsregistrering" element={
         <ProtectedRoute>
@@ -144,7 +153,27 @@ const AppRoutes = () => {
         </ProtectedRoute>
       } />
       <Route path="*" element={<NotFound />} />
-    </Routes>
+  </Routes>
+);
+
+const AppShell = () => {
+  const { pathname } = useLocation();
+
+  // The public QR page has its own layout, outside the internal navigation.
+  if (pathname.startsWith(PUBLIC_QR_PREFIX)) {
+    return (
+      <Routes>
+        <Route path="/q/:token" element={<PublicQr />} />
+        <Route path="*" element={<PublicQr />} />
+      </Routes>
+    );
+  }
+
+  return (
+    <>
+      <Navbar />
+      {isDemoMode && !isApiConfigured() ? <DemoRoutes /> : <ServerRoutes />}
+    </>
   );
 };
 
@@ -158,8 +187,7 @@ const App = () => {
         <TooltipProvider>
           <Toaster />
           <Sonner />
-          <Navbar />
-          <AppRoutes />
+          <AppShell />
         </TooltipProvider>
       </AuthProvider>
     </QueryClientProvider>

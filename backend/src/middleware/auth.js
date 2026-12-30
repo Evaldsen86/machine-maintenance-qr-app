@@ -20,15 +20,20 @@ const requireAuth = async (req, _res, next) => {
     } catch {
       throw new ApiError(401, "Invalid or expired token");
     }
+    if (typeof payload.sub !== "string" || typeof payload.companyId !== "string") {
+      throw new ApiError(401, "Invalid or expired token");
+    }
     const user = await prisma.user.findFirst({
       where: {
         id: payload.sub,
         companyId: payload.companyId,
         deletedAt: null,
         status: "active",
+        company: { status: "active", deletedAt: null },
       },
       include: {
         userRoles: {
+          where: { companyId: payload.companyId, role: { deletedAt: null } },
           include: {
             role: true,
             permission: true,
@@ -39,9 +44,9 @@ const requireAuth = async (req, _res, next) => {
 
     if (!user) throw new ApiError(401, "Authentication failed");
 
-    const roles = user.userRoles.map((ur) => ur.role.code);
+    const roles = [...new Set(user.userRoles.map((ur) => ur.role.code))];
     const permissions = user.userRoles
-      .filter((ur) => ur.permission && ur.permission.code)
+      .filter((ur) => ur.permission && ur.permission.code && !ur.permission.deletedAt)
       .map((ur) => ur.permission.code);
 
     req.auth = {

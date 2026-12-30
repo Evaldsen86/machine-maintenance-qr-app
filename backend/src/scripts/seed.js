@@ -1,6 +1,10 @@
 require("../config/env");
 const bcrypt = require("bcryptjs");
 const { prisma } = require("../lib/prisma");
+const { requireSeedPassword } = require("../config/security");
+
+const isProduction = process.env.NODE_ENV === "production";
+const resetPasswords = !isProduction && process.env.SEED_RESET_PASSWORDS === "true";
 
 const ADMIN_ROLE_CODE = "admin";
 const LEADER_ROLE_CODE = "leader";
@@ -16,13 +20,10 @@ const upsertRole = async (companyId, code, name, description) =>
 const upsertUserWithRole = async ({ companyId, roleId, email, fullName, passwordHash, isCompanyAdmin = false }) => {
   const user = await prisma.user.upsert({
     where: { companyId_email: { companyId, email } },
-    update: {
-      fullName,
-      passwordHash,
-      status: "active",
-      isCompanyAdmin,
-      deletedAt: null,
-    },
+    // Rerunning the seed never silently resets an existing account.
+    update: resetPasswords
+      ? { fullName, passwordHash, status: "active", isCompanyAdmin, deletedAt: null }
+      : {},
     create: {
       companyId,
       email,
@@ -47,22 +48,20 @@ const run = async () => {
   const companySlug = process.env.SEED_COMPANY_SLUG || "default-company";
   const companyName = process.env.SEED_COMPANY_NAME || "Maskiina Internal";
   const adminEmail = (process.env.SEED_ADMIN_EMAIL || "admin@maskiina.local").toLowerCase();
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD || "ChangeMe123!";
+  const adminPassword = requireSeedPassword(process.env, "SEED_ADMIN_PASSWORD");
   const adminName = process.env.SEED_ADMIN_NAME || "Initial Admin";
   const leaderEmail = (process.env.SEED_LEADER_EMAIL || "leader@maskiina.local").toLowerCase();
-  const leaderPassword = process.env.SEED_LEADER_PASSWORD || "ChangeMe123!";
+  const leaderPassword = (isProduction ? null : requireSeedPassword(process.env, "SEED_LEADER_PASSWORD"));
   const leaderName = process.env.SEED_LEADER_NAME || "Workshop Leader";
   const techEmail = (process.env.SEED_TECH_EMAIL || "tech@maskiina.local").toLowerCase();
-  const techPassword = process.env.SEED_TECH_PASSWORD || "ChangeMe123!";
+  const techPassword = (isProduction ? null : requireSeedPassword(process.env, "SEED_TECH_PASSWORD"));
   const techName = process.env.SEED_TECH_NAME || "Test Technician";
 
   const passwordHash = await bcrypt.hash(adminPassword, 12);
-  const leaderPasswordHash = await bcrypt.hash(leaderPassword, 12);
-  const techPasswordHash = await bcrypt.hash(techPassword, 12);
 
   const company = await prisma.company.upsert({
     where: { slug: companySlug },
-    update: { name: companyName, deletedAt: null },
+    update: resetPasswords ? { name: companyName, deletedAt: null } : {},
     create: {
       slug: companySlug,
       name: companyName,
@@ -87,6 +86,15 @@ const run = async () => {
     passwordHash,
     isCompanyAdmin: true,
   });
+
+  if (isProduction) {
+    // Production only bootstraps the first administrator.
+    console.log(`Seed complete. Company: ${company.name}. Admin email: ${admin.email}`);
+    return;
+  }
+
+  const leaderPasswordHash = await bcrypt.hash(leaderPassword, 12);
+  const techPasswordHash = await bcrypt.hash(techPassword, 12);
 
   const leader = await upsertUserWithRole({
     companyId: company.id,

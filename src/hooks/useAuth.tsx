@@ -1,21 +1,22 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User, UserRole } from '@/types';
-import { mockUsers } from '@/data/mockData';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { Capabilities, User, UserRole } from '@/types';
 import { toast } from "@/components/ui/use-toast";
-import { useNavigate } from 'react-router-dom';
 import {
   apiRequest,
+  ApiClientError,
+  getAccessToken,
   isApiConfigured,
+  SESSION_EXPIRED_EVENT,
   setAccessToken,
 } from '@/lib/apiClient';
+import { isDemoMode } from '@/lib/appMode';
 
 interface AuthContextType {
   user: User | null;
   login: (email: string, password: string) => Promise<boolean>;
   logout: () => void;
   isAuthenticated: boolean;
-  isPublicAccess: boolean;
-  setPublicAccess: (value: boolean) => void;
+  isLoading: boolean;
   hasPermission: (role: UserRole) => boolean;
   canEditMachine: (machineEditPermissions?: UserRole[]) => boolean;
   canAddServiceRecord: () => boolean;
@@ -27,187 +28,114 @@ interface AuthContextType {
   updateUserProfile: (updatedUser: Partial<User>) => void;
 }
 
+interface ApiUser {
+  id: string;
+  email: string;
+  fullName: string;
+  isCompanyAdmin: boolean;
+  roles?: string[];
+  capabilities?: Capabilities;
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Read synchronously so route guards see the session on the first render after a reload.
-const readStoredUser = (): User | null => {
+const ROLE_PRIORITY: UserRole[] = ['admin', 'leader', 'lagermand', 'technician', 'blacksmith', 'mechanic', 'driver', 'customer', 'guest'];
+
+const toUser = (apiUser: ApiUser): User => ({
+  id: apiUser.id,
+  name: apiUser.fullName,
+  email: apiUser.email,
+  role: apiUser.isCompanyAdmin ? 'admin' : ROLE_PRIORITY.find((r) => apiUser.roles?.includes(r)) || 'viewer',
+  profileImage: null,
+  capabilities: apiUser.capabilities,
+});
+
+// Only demo mode trusts a user stored in the browser.
+const readDemoUser = (): User | null => {
+  if (!isDemoMode) return null;
   try {
     const stored = localStorage.getItem('user');
     return stored ? JSON.parse(stored) : null;
   } catch {
+    localStorage.removeItem('user');
     return null;
   }
 };
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(readStoredUser);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => readStoredUser() !== null);
-  const [isPublicAccess, setIsPublicAccess] = useState<boolean>(false);
-  const navigate = useNavigate();
+  const [user, setUser] = useState<User | null>(readDemoUser);
+  const [isLoading, setIsLoading] = useState<boolean>(() => isApiConfigured() && Boolean(getAccessToken()));
+  const isAuthenticated = user !== null;
 
-  useEffect(() => {
-    const storedUser = localStorage.getItem('user');
-    if (storedUser) {
-      try {
-        const parsedUser = JSON.parse(storedUser);
-        setUser(parsedUser);
-        setIsAuthenticated(true);
-      } catch (error) {
-        console.error('Fejl ved læsning af brugerdata fra localStorage:', error);
-        localStorage.removeItem('user');
-      }
-    }
-
-    const checkQrAccess = () => {
-      const url = new URL(window.location.href);
-      const hasQrParam = url.searchParams.has('qr');
-      const hasMachineParam = url.pathname.includes('/machine/');
-      
-      if (hasQrParam || (hasMachineParam && !storedUser)) {
-        console.log("Setting public access mode from useAuth effect. QR param:", hasQrParam, "Machine path:", hasMachineParam);
-        setIsPublicAccess(true);
-      }
-    };
-    
-    checkQrAccess();
-    
-    const handleUrlChange = () => {
-      checkQrAccess();
-    };
-    
-    window.addEventListener('popstate', handleUrlChange);
-    
-    return () => {
-      window.removeEventListener('popstate', handleUrlChange);
-    };
+  const clearSession = useCallback(() => {
+    setUser(null);
+    localStorage.removeItem('user');
+    setAccessToken(null);
   }, []);
 
-  const login = async (email: string, password: string): Promise<boolean> => {
-    try {
-      if (isApiConfigured()) {
-        try {
-          const result = await apiRequest<{
-            success: boolean;
-            token: string;
-            user: {
-              id: string;
-              email: string;
-              fullName: string;
-              isCompanyAdmin: boolean;
-              roles?: string[];
-            };
-          }>("/auth/login", {
-            method: "POST",
-            body: { email, password },
-            auth: false,
-          });
-
-          const roles = result.user.roles || [];
-          const primaryRole: UserRole =
-            result.user.isCompanyAdmin || roles.includes("admin")
-              ? "admin"
-              : roles.includes("leader")
-                ? "leader"
-                : roles.includes("technician")
-                  ? "technician"
-                  : "viewer";
-
-          const apiUser: User = {
-            id: result.user.id,
-            name: result.user.fullName,
-            email: result.user.email,
-            role: primaryRole,
-            profileImage: null,
-          };
-
-          setAccessToken(result.token);
-          setUser(apiUser);
-          setIsAuthenticated(true);
-          localStorage.setItem("user", JSON.stringify(apiUser));
-          toast({
-            title: "Logget ind",
-            description: `Velkommen, ${apiUser.name}!`,
-          });
-          return true;
-        } catch {
-          // Fall through to mock login for local UI demos without seeded users
-        }
-      }
-
-      await new Promise(resolve => setTimeout(resolve, 800));
-      
-      if (email === 'mje@transport.gl' && password === 'Salikme010623!') {
-        const adminUser: User = {
-          id: 'admin-1',
-          name: 'Admin',
-          role: 'admin',
-          email: 'mje@transport.gl',
-          profileImage: null
-        };
-        setAccessToken(null);
-        setUser(adminUser);
-        setIsAuthenticated(true);
-        localStorage.setItem('user', JSON.stringify(adminUser));
-        toast({
-          title: "Logget ind",
-          description: `Velkommen, ${adminUser.name}!`,
-        });
-        return true;
-      }
-      
-      const foundUser = getUserByEmailAndPassword(email, password);
-      
-      if (foundUser) {
-        setAccessToken(null);
-        setUser(foundUser);
-        setIsAuthenticated(true);
-        localStorage.setItem('user', JSON.stringify(foundUser));
-        toast({
-          title: "Logget ind",
-          description: `Velkommen, ${foundUser.name}!`,
-        });
-        return true;
-      } else {
-        toast({
-          variant: "destructive",
-          title: "Fejl ved login",
-          description: "Ugyldige loginoplysninger. Prøv igen.",
-        });
-        return false;
-      }
-    } catch (error) {
-      toast({
-        variant: "destructive",
-        title: "Fejl ved login",
-        description: "Der opstod en fejl. Prøv igen senere.",
-      });
-      return false;
+  useEffect(() => {
+    if (isDemoMode) return;
+    localStorage.removeItem('user');
+    window.addEventListener(SESSION_EXPIRED_EVENT, clearSession);
+    if (isApiConfigured() && getAccessToken()) {
+      apiRequest<{ user: ApiUser }>('/auth/me')
+        .then((result) => setUser(toUser(result.user)))
+        .catch((error) => {
+          if (error instanceof ApiClientError && error.status === 401) clearSession();
+        })
+        .finally(() => setIsLoading(false));
     }
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, clearSession);
+  }, [clearSession]);
+
+  const welcome = (next: User) => {
+    setUser(next);
+    toast({ title: "Logget ind", description: `Velkommen, ${next.name}!` });
+    return true;
+  };
+
+  const fail = (description: string) => {
+    toast({ variant: "destructive", title: "Fejl ved login", description });
+    return false;
+  };
+
+  const login = async (email: string, _password: string): Promise<boolean> => {
+    if (isApiConfigured()) {
+      try {
+        const result = await apiRequest<{ token: string; user: ApiUser }>("/auth/login", {
+          method: "POST",
+          body: { email, password: _password },
+          auth: false,
+        });
+        setAccessToken(result.token);
+        return welcome(toUser(result.user));
+      } catch (error) {
+        // A failed server login never falls back to a local session.
+        if (error instanceof ApiClientError) {
+          if (error.status === 429) return fail("For mange forsøg. Vent et kvarter og prøv igen.");
+          if (error.status === 400 || error.status === 401) return fail("Ugyldige loginoplysninger. Prøv igen.");
+        }
+        return fail("Kunne ikke få forbindelse til serveren. Prøv igen senere.");
+      }
+    }
+
+    if (import.meta.env.DEV && isDemoMode) {
+      const { findDemoUser } = await import('@/demo/demoAuth');
+      const demoUser = findDemoUser(email);
+      if (!demoUser) return fail("Ugyldige loginoplysninger. Prøv igen.");
+      localStorage.setItem('user', JSON.stringify(demoUser));
+      return welcome(demoUser);
+    }
+
+    return fail("Login er ikke konfigureret. Kontakt systemadministratoren.");
   };
 
   const logout = () => {
-    setUser(null);
-    setIsAuthenticated(false);
-    setIsPublicAccess(false);
-    localStorage.removeItem('user');
-    setAccessToken(null);
+    clearSession();
     toast({
       title: "Logget ud",
       description: "Du er nu logget ud af systemet.",
     });
-  };
-
-  const getUserByEmailAndPassword = (email: string, password: string): User | null => {
-    const user = mockUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
-    
-    if (user) {
-      return {
-        ...user,
-        profileImage: user.profileImage || null
-      };
-    }
-    
-    return null;
   };
 
   const hasPermission = (minRole: UserRole): boolean => {
@@ -270,33 +198,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const updateUserProfile = (updatedUser: Partial<User>) => {
-    if (!user) return;
-    
+    if (!user || !isDemoMode) return;
+
     const newUser = { ...user, ...updatedUser };
     setUser(newUser);
     localStorage.setItem('user', JSON.stringify(newUser));
-    
+
     toast({
       title: "Profil opdateret",
       description: "Dine profiloplysninger er blevet opdateret.",
     });
   };
 
-  const setPublicAccessMode = (value: boolean) => {
-    console.log("Setting public access mode:", value);
-    setIsPublicAccess(value);
-  };
-
   return (
-    <AuthContext.Provider 
-      value={{ 
-        user, 
-        login, 
-        logout, 
-        isAuthenticated, 
-        isPublicAccess,
-        setPublicAccess: setPublicAccessMode,
-        hasPermission, 
+    <AuthContext.Provider
+      value={{
+        user,
+        login,
+        logout,
+        isAuthenticated,
+        isLoading,
+        hasPermission,
         canEditMachine,
         canAddServiceRecord,
         canMarkLubrication,

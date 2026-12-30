@@ -6,6 +6,8 @@ const { createCompanyBodySchema } = require("../../validators/companySchemas");
 const { requireAuth } = require("../../middleware/auth");
 const { requireTenant } = require("../../middleware/tenant");
 const { requireAdmin } = require("../../middleware/authorize");
+const { ApiError } = require("../../utils/apiError");
+const env = require("../../config/env");
 
 const router = express.Router();
 
@@ -25,6 +27,9 @@ router.post(
   "/",
   requireAuth,
   requireAdmin,
+  (_req, _res, next) =>
+    // A company admin is not a platform admin; provisioning is done by operators.
+    env.nodeEnv === "production" ? next(new ApiError(403, "Company creation is disabled")) : next(),
   validate({ body: createCompanyBodySchema }),
   asyncHandler(async (req, res) => {
     const company = await prisma.company.create({

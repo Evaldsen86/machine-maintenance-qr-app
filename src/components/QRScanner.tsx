@@ -11,7 +11,7 @@ interface QRScannerProps {
 }
 
 const QRScanner: React.FC<QRScannerProps> = ({ onClose, onScan }) => {
-  const { selectedTab, setSelectedTab, handleScan, machines } = useQRScanner(onClose, onScan);
+  const { selectedTab, setSelectedTab, handleScan, machines, canSearchDemo, canSearchServer } = useQRScanner(onClose, onScan);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
@@ -34,7 +34,7 @@ const QRScanner: React.FC<QRScannerProps> = ({ onClose, onScan }) => {
           </TabsContent>
           
           <TabsContent value="manual">
-            <ManualEntryView onScan={handleScan} machines={machines} />
+            <ManualEntryView onScan={handleScan} machines={machines} mode={canSearchDemo ? 'demo' : canSearchServer ? 'server' : 'public'} />
           </TabsContent>
         </Tabs>
       </div>

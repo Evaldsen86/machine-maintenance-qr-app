@@ -52,7 +52,6 @@ const MachineDetailTabs: React.FC<MachineDetailTabsProps> = ({
 }) => {
   const { 
     isAuthenticated, 
-    isPublicAccess, 
     canEditMachine, 
     canMarkLubrication,
     canUploadDocuments
@@ -73,7 +72,7 @@ const MachineDetailTabs: React.FC<MachineDetailTabsProps> = ({
             <Clock className="h-4 w-4 mr-1 sm:mr-2 shrink-0" />
             Opgaver
           </TabsTrigger>
-          {(isAuthenticated || isPublicAccess) && (
+          {isAuthenticated && (
             <>
               <TabsTrigger value="documents" className="flex-1 min-w-0 sm:flex-initial">
                 <FileText className="h-4 w-4 mr-1 sm:mr-2 shrink-0" />

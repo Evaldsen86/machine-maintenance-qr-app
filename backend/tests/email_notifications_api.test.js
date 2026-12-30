@@ -26,7 +26,7 @@ describe("Email notifications API (integration)", () => {
   const leaderEmail = (process.env.SEED_LEADER_EMAIL || "leader@maskiina.local").toLowerCase();
   const techEmail = (process.env.SEED_TECH_EMAIL || "tech@maskiina.local").toLowerCase();
   const adminEmail = (process.env.SEED_ADMIN_EMAIL || "admin@maskiina.local").toLowerCase();
-  const password = process.env.SEED_TECH_PASSWORD || "ChangeMe123!";
+  const password = require("./support/seedCredentials").password;
 
   let adminToken;
   let leaderToken;
@@ -48,8 +48,7 @@ describe("Email notifications API (integration)", () => {
 
   beforeAll(async () => {
     await prisma.$connect();
-    const { execSync } = require("child_process");
-    execSync("node src/scripts/seed.js", { cwd: __dirname + "/.." });
+    require("./support/seedCredentials").runSeed();
 
     adminToken = await login(adminEmail);
     leaderToken = await login(leaderEmail);

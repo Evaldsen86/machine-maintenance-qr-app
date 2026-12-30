@@ -49,7 +49,7 @@ const MachineInfoCards: React.FC<MachineInfoCardsProps> = ({ machine }) => {
   const [showQRDialog, setShowQRDialog] = useState(false);
   const [copied, setCopied] = useState(false);
   
-  const shareUrl = `${window.location.origin}/machine/${machine.id}?qr=true`;
+  const shareUrl = `${window.location.origin}/machine/${machine.id}`;
 
   const handleShare = () => {
     setShowShareDialog(true);
@@ -204,7 +204,7 @@ const MachineInfoCards: React.FC<MachineInfoCardsProps> = ({ machine }) => {
           <DialogHeader>
             <DialogTitle>Del maskine</DialogTitle>
             <DialogDescription>
-              Del denne maskine med andre ved at kopiere linket nedenfor.
+              Internt link til kolleger. Modtageren skal være logget ind.
             </DialogDescription>
           </DialogHeader>
           
@@ -236,7 +236,7 @@ const MachineInfoCards: React.FC<MachineInfoCardsProps> = ({ machine }) => {
           <DialogHeader>
             <DialogTitle>QR-kode for {machine.name}</DialogTitle>
             <DialogDescription>
-              Scan eller download QR-koden for hurtig adgang til maskinen.
+              Demo-QR-kode. Den virker kun for indloggede brugere i demoen. Offentlige QR-koder kræver forbindelse til serveren.
             </DialogDescription>
           </DialogHeader>
           <div className="p-2">

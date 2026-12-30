@@ -1,5 +1,7 @@
 # Machine History QR
 
+> **Current setup:** see [docs/DEVELOPER_HANDOVER.md](docs/DEVELOPER_HANDOVER.md). Run `npm run demo` for the local prototype, or `npm run dev` with `VITE_API_URL` for the PostgreSQL backend. Parts of this README are outdated.
+
 A web application for managing machine maintenance history and QR code-based machine identification.
 
 ## Features

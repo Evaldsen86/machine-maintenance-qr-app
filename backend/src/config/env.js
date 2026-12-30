@@ -1,5 +1,6 @@
 const path = require("path");
 const dotenv = require("dotenv");
+const { assertProductionSecrets } = require("./security");
 
 dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 
@@ -10,6 +11,8 @@ for (const key of required) {
     throw new Error(`Missing required environment variable: ${key}`);
   }
 }
+
+assertProductionSecrets(process.env);
 
 const parseOrigins = (value) =>
   (value || "")
@@ -40,7 +43,11 @@ module.exports = {
   jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || "15m",
   corsOrigins: parseOrigins(process.env.CORS_ORIGIN),
-  appPublicUrl: process.env.APP_PUBLIC_URL || "http://localhost:5173",
+  appPublicUrl: (process.env.APP_PUBLIC_URL || "http://localhost:8081").replace(/\/+$/, ""),
+  // Number of reverse proxies in front of the API (e.g. 1 behind nginx).
+  trustProxy: Number(process.env.TRUST_PROXY || 0),
+  publicQrRateLimit: Number(process.env.PUBLIC_QR_RATE_LIMIT || 120),
+  loginRateLimit: Number(process.env.LOGIN_RATE_LIMIT || 10),
   email: {
     enabled: emailEnabled,
     provider: emailProvider,

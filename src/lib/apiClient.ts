@@ -56,12 +56,17 @@ export async function apiRequest<T = unknown>(
   }
 
   const res = await fetch(`${base}${path.startsWith("/") ? path : `/${path}`}`, {
+    // The page URL may hold a public QR token, which must stay out of Referer logs.
+    referrerPolicy: "no-referrer",
     ...options,
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
   const json = await res.json().catch(() => ({}));
+  if (res.status === 401 && headers.Authorization) {
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
   if (!res.ok) {
     throw new ApiClientError(
       json?.message || `API-fejl (${res.status})`,
@@ -70,4 +75,16 @@ export async function apiRequest<T = unknown>(
     );
   }
   return json as T;
+}
+
+export const SESSION_EXPIRED_EVENT = "maskiina:session-expired";
+
+export async function apiBlob(path: string): Promise<Blob> {
+  const token = getAccessToken();
+  const res = await fetch(`${getApiBaseUrl()}${path}`, {
+    referrerPolicy: "no-referrer",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new ApiClientError(`API-fejl (${res.status})`, res.status);
+  return res.blob();
 }

@@ -4,7 +4,7 @@ const { asyncHandler } = require("../../middleware/asyncHandler");
 const { validate } = require("../../middleware/validate");
 const { requireAuth } = require("../../middleware/auth");
 const { requireTenant, withTenantScope } = require("../../middleware/tenant");
-const { requireAdmin } = require("../../middleware/authorize");
+const { requireAdmin, requireCapability } = require("../../middleware/authorize");
 const { createMachineBodySchema, updateMachineBodySchema, machineIdParamSchema } = require("../../validators/machineSchemas");
 const { historyQuerySchema } = require("../../validators/timeEntrySchemas");
 const { ApiError } = require("../../utils/apiError");
@@ -12,7 +12,7 @@ const timeEntryService = require("../../services/timeEntryService");
 
 const router = express.Router();
 
-router.use(requireAuth, requireTenant);
+router.use(requireAuth, requireTenant, requireCapability("readMachines"));
 
 router.get(
   "/",
@@ -96,10 +96,13 @@ router.delete(
     });
     if (!existing) throw new ApiError(404, "Machine not found");
 
-    await prisma.machine.update({
-      where: { id: req.params.id },
-      data: { deletedAt: new Date() },
-    });
+    await prisma.$transaction([
+      prisma.machine.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } }),
+      prisma.qRCode.updateMany({
+        where: withTenantScope({ machineId: req.params.id, status: "active" }, req),
+        data: { status: "revoked", revokedAt: new Date() },
+      }),
+    ]);
     res.status(204).send();
   })
 );

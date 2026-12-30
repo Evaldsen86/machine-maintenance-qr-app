@@ -6,6 +6,7 @@ const { validate } = require("../../middleware/validate");
 const { requireAuth } = require("../../middleware/auth");
 const { requireTenant, withTenantScope } = require("../../middleware/tenant");
 const { requireAdmin } = require("../../middleware/authorize");
+const { isLeader } = require("../../utils/timeEntryRoles");
 const { createUserBodySchema, updateUserBodySchema, userIdParamSchema } = require("../../validators/userSchemas");
 const { ApiError } = require("../../utils/apiError");
 
@@ -30,7 +31,9 @@ router.get(
         updatedAt: true,
       },
     });
-    res.json({ success: true, data: users });
+    // Colleagues' contact details are limited to leaders and admins.
+    const data = isLeader(req.auth) ? users : users.map(({ id, fullName }) => ({ id, fullName }));
+    res.json({ success: true, data });
   })
 );
 

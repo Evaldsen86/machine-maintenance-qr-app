@@ -1,5 +1,7 @@
 # Test Credentials - Preview Without Admin Access
 
+> These accounts work only in local demo mode (`npm run demo`). They are disabled in production builds and whenever `VITE_API_URL` is set.
+
 ## 🎯 Quick Preview Options
 
 ### Option 1: Use Mock User Accounts (No Admin Required)
@@ -35,17 +37,13 @@ You can log in with these test accounts to see different user roles:
 
 ### Option 2: Admin Account (Full Access)
 
-If you need full admin access:
-- **Email:** `mje@transport.gl`
-- **Password:** `Salikme010623!`
+Use the demo administrator `lars@example.com`. The previously published credential has been removed. It remains in git history, so the owner must rotate that password everywhere it was used.
 
 ---
 
 ### Option 3: Public QR Scanner (No Login Required)
 
-1. Go to: `http://localhost:8081`
-2. Click the **"Scan QR"** tab
-3. You can scan QR codes to view machine details without logging in!
+Anonymous visitors can only open the public QR page served by the backend. See `docs/PUBLIC_QR_ACCESS_DESIGN.md`. Internal machine pages require login.
 
 ---
 

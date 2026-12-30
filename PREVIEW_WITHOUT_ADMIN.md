@@ -1,5 +1,7 @@
 # 🎯 Preview Without Admin Access - Quick Guide
 
+> These accounts work only in local demo mode (`npm run demo`). They are disabled in production builds and whenever `VITE_API_URL` is set.
+
 ## ✅ YES! You can preview without admin access!
 
 Your app has **mock user accounts** that let you test different user roles.
@@ -29,9 +31,7 @@ Since it's mock data, **any password works**! Just type something like `test123`
 
 ## 📱 Alternative: Use QR Scanner (No Login Needed!)
 
-1. Go to `http://localhost:8081`
-2. Click the **"Scan QR"** tab
-3. You can preview the QR scanning feature without logging in!
+Anonymous visitors can only open the public QR page served by the backend. See `docs/PUBLIC_QR_ACCESS_DESIGN.md`. Internal machine pages require login.
 
 ---
 
@@ -50,9 +50,7 @@ Once logged in with a non-admin account, you can:
 
 ## 🔑 Full Admin Access (If Needed)
 
-If you need full admin features:
-- **Email:** `mje@transport.gl`
-- **Password:** `Salikme010623!`
+Use the demo administrator `lars@example.com`. The previously published credential has been removed. It remains in git history, so the owner must rotate that password everywhere it was used.
 
 ---
 

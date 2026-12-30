@@ -1,4 +1,5 @@
 const { ApiError } = require("../utils/apiError");
+const { capabilitiesFor } = require("../utils/accessControl");
 
 const requireAdmin = (req, _res, next) => {
   if (!req.auth) return next(new ApiError(401, "Authentication required"));
@@ -20,5 +21,11 @@ const requirePermission = (...permissions) => (req, _res, next) => {
   return next(new ApiError(403, "Insufficient permission"));
 };
 
-module.exports = { requireAdmin, requireRole, requirePermission };
+const requireCapability = (capability) => (req, _res, next) => {
+  if (!req.auth) return next(new ApiError(401, "Authentication required"));
+  if (capabilitiesFor(req.auth)[capability]) return next();
+  return next(new ApiError(403, "Insufficient permission"));
+};
+
+module.exports = { requireCapability, requireAdmin, requireRole, requirePermission };
 
