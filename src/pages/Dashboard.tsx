@@ -34,8 +34,11 @@ import OfferPanel from '@/components/dashboard/OfferPanel';
 import { useAuth } from '@/hooks/useAuth';
 import { useMachines } from '@/hooks/useMachines';
 import QRScanner from '@/components/QRScanner';
-import { Machine, Task } from '@/types';
+import { Machine, Task, User } from '@/types';
 import { mockUsers } from '@/data/mockData';
+import { isApiConfigured } from '@/lib/apiClient';
+import { useCompanyAssignees } from '@/hooks/useAssigneeName';
+import { getTaskAssigneeIds } from '@/utils/taskAssignees';
 import { toast } from "@/components/ui/use-toast";
 
 const Dashboard = () => {
@@ -62,15 +65,31 @@ const Dashboard = () => {
   const [dashboardMachine, setDashboardMachine] = useState<Machine | null>(null);
   const [showTaskDialog, setShowTaskDialog] = useState(false);
 
+  const apiMode = isApiConfigured();
+  const companyAssignees = useCompanyAssignees(apiMode);
   const technicians = React.useMemo(() => {
+    const technicianRoles = ['technician', 'mechanic', 'blacksmith', 'admin'];
+    if (apiMode) {
+      const assignedIds = new Set(
+        machines.flatMap((machine) => (machine.tasks || []).flatMap((task) => getTaskAssigneeIds(task)))
+      );
+      return companyAssignees
+        .filter((u) => technicianRoles.includes(u.role) || assignedIds.has(u.id))
+        .map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          role: (technicianRoles.includes(u.role) ? u.role : 'technician') as User['role'],
+        }));
+    }
     const stored = localStorage.getItem('users');
     try {
       const users = stored ? JSON.parse(stored) : mockUsers;
-      return users.filter((u: { role: string }) => ['technician', 'mechanic', 'blacksmith', 'admin'].includes(u.role));
+      return users.filter((u: { role: string }) => technicianRoles.includes(u.role));
     } catch {
-      return mockUsers.filter(u => ['technician', 'mechanic', 'blacksmith', 'admin'].includes(u.role));
+      return mockUsers.filter(u => technicianRoles.includes(u.role));
     }
-  }, []);
+  }, [apiMode, companyAssignees, machines]);
 
   useEffect(() => {
     if (tabFromUrl && ['grid', 'map', 'tasks', 'calendar', 'offers', 'qr', 'leader'].includes(tabFromUrl)) {

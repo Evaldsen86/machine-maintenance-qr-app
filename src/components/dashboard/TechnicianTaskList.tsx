@@ -35,8 +35,6 @@ interface TechnicianTaskListProps {
   onTaskClick?: (task: Task, machine: Machine) => void;
 }
 
-const technicianRoles = ['technician', 'mechanic', 'blacksmith', 'admin'];
-
 const TechnicianTaskList: React.FC<TechnicianTaskListProps> = ({
   machines,
   technicians,
@@ -44,9 +42,7 @@ const TechnicianTaskList: React.FC<TechnicianTaskListProps> = ({
   onTechnicianSelect,
   onTaskClick,
 }) => {
-  const eligibleTechnicians = technicians.filter((u) =>
-    technicianRoles.includes(u.role)
-  );
+  const eligibleTechnicians = technicians;
 
   const allTasks: TaskWithMachine[] = machines.flatMap((machine) =>
     (machine.tasks || []).map((task) => ({

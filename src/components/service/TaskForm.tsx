@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
@@ -26,6 +26,8 @@ import { CalendarIcon, ClipboardList } from "lucide-react";
 import { EquipmentType, Task, TaskPriority } from '@/types';
 import { useAuth } from '@/hooks/useAuth';
 import { mockUsers } from '@/data/mockData';
+import { isApiConfigured } from '@/lib/apiClient';
+import { useCompanyAssignees } from '@/hooks/useAssigneeName';
 import { format } from 'date-fns';
 import { da } from 'date-fns/locale';
 import { cn } from "@/lib/utils";
@@ -55,6 +57,8 @@ const TaskForm: React.FC<TaskFormProps> = ({
   onSubmit,
 }) => {
   const { user } = useAuth();
+  const apiMode = isApiConfigured();
+  const companyAssignees = useCompanyAssignees(apiMode);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   
   // Initialize form
@@ -109,12 +113,20 @@ const TaskForm: React.FC<TaskFormProps> = ({
   };
 
   // Same people TaskDialog offers; assignments are stored by user id.
-  const users = mockUsers
-    .filter(u => ['driver', 'mechanic', 'technician', 'blacksmith', 'admin'].includes(u.role))
-    .map(u => ({ id: u.id, name: u.name }));
-  if (user && !users.some(u => u.id === user.id)) {
-    users.unshift({ id: user.id, name: user.name });
-  }
+  const users = useMemo(() => {
+    const assignable = ['driver', 'mechanic', 'technician', 'blacksmith', 'admin'];
+    const source = apiMode
+      ? companyAssignees
+          .filter((u) => assignable.includes(u.role) || (user && u.id === user.id))
+          .map((u) => ({ id: u.id, name: u.name }))
+      : mockUsers
+          .filter(u => assignable.includes(u.role))
+          .map(u => ({ id: u.id, name: u.name }));
+    if (user && !source.some(u => u.id === user.id)) {
+      source.unshift({ id: user.id, name: user.name });
+    }
+    return source;
+  }, [apiMode, companyAssignees, user]);
 
   return (
     <div className="space-y-4 p-6 border rounded-lg bg-card shadow-sm">
