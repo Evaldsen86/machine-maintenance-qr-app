@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { useInvoices } from '@/hooks/useInvoices';
+import { useAuth } from '@/hooks/useAuth';
+import { Textarea } from '@/components/ui/textarea';
 import { formatCurrency } from '@/utils/currencyUtils';
 import { formatDate } from '@/utils/dateUtils';
 import { generateInvoicePdf } from '@/utils/invoicePdf';
@@ -53,9 +55,27 @@ type UninvoicedItem = {
   source?: { sourceType?: string; sourceId?: string; timeEntryId?: string | null; saleLineId?: string | null };
 };
 
+type AdjustmentRow = {
+  id: string;
+  timeEntryId: string;
+  invoiceId?: string | null;
+  invoiceNumber?: string | null;
+  originalMinutes: number;
+  correctedMinutes: number;
+  minutesDelta: number;
+  billingOriginalMinutes?: number | null;
+  billingMinutesDelta?: number | null;
+  reason: string;
+  actorUserId: string;
+  actorName?: string | null;
+  kind: string;
+};
+
 const Invoices: React.FC = () => {
   const navigate = useNavigate();
   const apiMode = isApiConfigured();
+  const { user } = useAuth();
+  const canAdjust = Boolean(user?.capabilities?.exportPayroll || user?.capabilities?.manageRates || user?.role === 'admin');
   const { invoices, addInvoice, finalizeInvoice, createCreditNote, reloadFromApi } = useInvoices();
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFrom, setDateFrom] = useState('');
@@ -65,6 +85,10 @@ const Invoices: React.FC = () => {
   const [uninvoiced, setUninvoiced] = useState<UninvoicedItem[]>([]);
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
   const [saleCustomerName, setSaleCustomerName] = useState('');
+  const [adjustments, setAdjustments] = useState<AdjustmentRow[]>([]);
+  const [billingAdjustMinutes, setBillingAdjustMinutes] = useState('');
+  const [billingAdjustReason, setBillingAdjustReason] = useState('');
+  const [billingAdjustTimeEntryId, setBillingAdjustTimeEntryId] = useState('');
 
   const filteredInvoices = useMemo(() => {
     let result = invoices;
@@ -97,6 +121,10 @@ const Invoices: React.FC = () => {
 
   const openView = (inv: Invoice) => {
     setSelectedInvoice(inv);
+    const timeLines = inv.items.filter((item) => item.timeEntryId);
+    setBillingAdjustTimeEntryId(timeLines.length === 1 ? timeLines[0].timeEntryId || '' : '');
+    setBillingAdjustMinutes('');
+    setBillingAdjustReason('');
     setShowViewDialog(true);
   };
 
@@ -114,8 +142,19 @@ const Invoices: React.FC = () => {
     }
   };
 
+  const loadAdjustments = async () => {
+    if (!apiMode) return;
+    try {
+      const rows = await api<AdjustmentRow[]>('/financial-adjustments');
+      setAdjustments(rows);
+    } catch {
+      setAdjustments([]);
+    }
+  };
+
   useEffect(() => {
     loadUninvoiced();
+    loadAdjustments();
   }, [apiMode, invoices.length]);
 
   const createDraftFromSources = async () => {
@@ -231,6 +270,37 @@ const Invoices: React.FC = () => {
               <Button onClick={createDraftFromSources} disabled={selectedSources.length === 0}>
                 Opret kladde
               </Button>
+            </CardContent>
+          </Card>
+        )}
+
+        {!apiMode && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Justeringer</CardTitle>
+              <CardDescription>
+                Justeringer efter fakturering gemmes kun i API-tilstand. Demoen gemmer ikke en API-justering.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        )}
+
+        {apiMode && adjustments.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Justeringer</CardTitle>
+              <CardDescription>Original, justering, begrundelse og aktør.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {adjustments.map((row) => (
+                <div key={row.id} className="rounded-lg border p-3 text-sm space-y-1">
+                  <div className="font-medium">Original tid: {row.timeEntryId}</div>
+                  {row.invoiceNumber && <div>Faktura: {row.invoiceNumber}</div>}
+                  <div>Original {row.billingOriginalMinutes ?? row.originalMinutes} min · justeret {row.correctedMinutes} min · difference {row.billingMinutesDelta ?? row.minutesDelta} min</div>
+                  <div>Begrundelse: {row.reason}</div>
+                  <div>Aktør: {row.actorName || row.actorUserId}</div>
+                </div>
+              ))}
             </CardContent>
           </Card>
         )}
@@ -414,6 +484,85 @@ const Invoices: React.FC = () => {
                 >
                   Opret kreditnota
                 </Button>
+              )}
+              {selectedInvoice.status === 'finalized' && selectedInvoice.kind !== 'credit_note' && apiMode && canAdjust && (
+                <div className="space-y-2 rounded-lg border p-3">
+                  <div className="font-medium">Registrer faktureringsjustering</div>
+                  <p className="text-sm text-muted-foreground">
+                    Fakturaen og de fakturerede linjer ændres ikke. Rettelsen gemmes som en særskilt justering.
+                  </p>
+                  <label className="text-sm font-medium" htmlFor="billing-adjust-line">Tidslinje der rettes</label>
+                  <select
+                    id="billing-adjust-line"
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    value={billingAdjustTimeEntryId}
+                    onChange={(e) => setBillingAdjustTimeEntryId(e.target.value)}
+                  >
+                    <option value="">Vælg tidslinje</option>
+                    {selectedInvoice.items.filter((item) => item.timeEntryId).map((item) => (
+                      <option key={item.id} value={item.timeEntryId}>
+                        {item.description} · {item.timeEntryId}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    value={billingAdjustMinutes}
+                    onChange={(e) => setBillingAdjustMinutes(e.target.value)}
+                    placeholder="Korrigerede minutter"
+                  />
+                  <Textarea
+                    value={billingAdjustReason}
+                    onChange={(e) => setBillingAdjustReason(e.target.value)}
+                    placeholder="Begrundelse"
+                  />
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={async () => {
+                      const timeEntryId = billingAdjustTimeEntryId;
+                      if (!timeEntryId) {
+                        toast({ variant: 'destructive', title: 'Vælg den tidslinje der skal rettes' });
+                        return;
+                      }
+                      if (!billingAdjustReason.trim()) {
+                        toast({ variant: 'destructive', title: 'Angiv en begrundelse' });
+                        return;
+                      }
+                      try {
+                        await api('/financial-adjustments', 'POST', {
+                          timeEntryId,
+                          domain: 'billing',
+                          kind: 'correction',
+                          correctedMinutes: Number(billingAdjustMinutes),
+                          reason: billingAdjustReason.trim(),
+                        });
+                        setBillingAdjustMinutes('');
+                        setBillingAdjustReason('');
+                        await loadAdjustments();
+                        await loadUninvoiced();
+                        const refreshed = await api<{ status: Invoice['status']; invoiceNumber?: string | null; total: number; subtotal: number }>(`/invoices/${selectedInvoice.id}`);
+                        // API lines use lineTotal. Keep the already mapped preview so the finalized invoice stays readable and unchanged.
+                        setSelectedInvoice({
+                          ...selectedInvoice,
+                          status: refreshed.status,
+                          invoiceNumber: refreshed.invoiceNumber,
+                          total: refreshed.total,
+                          subtotal: refreshed.subtotal,
+                          items: selectedInvoice.items,
+                        });
+                        toast({ title: 'Justeringen er gemt', description: 'Den færdiggjorte faktura er uændret.' });
+                      } catch (err) {
+                        toast({
+                          variant: 'destructive',
+                          title: 'Justeringen blev ikke gemt',
+                          description: err instanceof Error ? err.message : undefined,
+                        });
+                      }
+                    }}
+                  >
+                    Gem faktureringsjustering
+                  </Button>
+                </div>
               )}
               <Button onClick={() => handleDownloadPdf(selectedInvoice)} className="w-full">
                 <Download className="h-4 w-4 mr-2" />

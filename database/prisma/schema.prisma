@@ -223,6 +223,7 @@ model Company {
   invoiceLines      InvoiceLine[]
   billableItems     BillableItem[]
   billingAllocations BillingAllocation[]
+  financialAdjustments FinancialAdjustment[]
   notificationSettings CompanyNotificationSetting[]
   emailOutbox       EmailOutbox[]
   publicQrSetting   CompanyPublicQrSetting?
@@ -274,6 +275,7 @@ model User {
   timeEntriesRejected TimeEntry[] @relation("TimeEntryRejectedBy")
   timeEntriesArchived TimeEntry[] @relation("TimeEntryArchivedBy")
   payrollExports    PayrollExport[]
+  financialAdjustments FinancialAdjustment[] @relation("FinancialAdjustmentActor")
   invoicesCreated   Invoice[]   @relation("InvoiceCreatedBy")
   invoicesApproved  Invoice[]   @relation("InvoiceApprovedBy")
   invoicesFinalized Invoice[]   @relation("InvoiceFinalizedBy")
@@ -1029,6 +1031,7 @@ model TimeEntry {
   payrollExportLines   PayrollExportLine[]
   invoiceTimeLines     InvoiceTimeLine[]
   billableItems        BillableItem[]
+  financialAdjustments FinancialAdjustment[]
 
   @@index([companyId, status])
   @@index([companyId, userId, status])
@@ -1116,6 +1119,7 @@ model PayrollExport {
   exportedBy         User                @relation(fields: [exportedByUserId], references: [id], onDelete: Restrict)
   lines              PayrollExportLine[]
   timeEntries        TimeEntry[]
+  financialAdjustments FinancialAdjustment[]
 
   @@index([companyId, periodStart, periodEnd])
   @@index([companyId, payrollPeriodId])
@@ -1131,6 +1135,7 @@ model PayrollExportLine {
   timeEntryId      String        @map("time_entry_id") @db.Uuid
   userId           String        @map("user_id") @db.Uuid
   kind             String        @default("original")
+  adjustmentId     String?       @map("adjustment_id") @db.Uuid
   minutes          Int
   hourlyRate       Decimal       @map("hourly_rate") @db.Decimal(12, 2)
   lineAmount       Decimal       @map("line_amount") @db.Decimal(14, 2)
@@ -1143,11 +1148,13 @@ model PayrollExportLine {
   company          Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
   payrollExport    PayrollExport @relation(fields: [payrollExportId], references: [id], onDelete: Cascade)
   timeEntry        TimeEntry     @relation(fields: [timeEntryId], references: [id], onDelete: Restrict)
+  adjustment       FinancialAdjustment? @relation("PayrollLineAdjustment", fields: [adjustmentId], references: [id], onDelete: Restrict)
 
   @@index([companyId, payrollExportId])
   @@index([companyId, timeEntryId])
   @@index([companyId, userId])
   @@index([companyId, releasedAt])
+  @@index([companyId, adjustmentId])
   @@map("payroll_export_lines")
 }
 
@@ -1195,6 +1202,7 @@ model Invoice {
   timeLines          InvoiceTimeLine[]
   lines              InvoiceLine[]
   timeEntries        TimeEntry[]
+  financialAdjustments FinancialAdjustment[]
 
   @@unique([companyId, invoiceNumber])
   @@index([companyId, customerId])
@@ -1211,6 +1219,7 @@ model BillableItem {
   timeEntryId        String?   @map("time_entry_id") @db.Uuid
   timeEntryPartId    String?   @map("time_entry_part_id") @db.Uuid
   stockMovementId    String?   @map("stock_movement_id") @db.Uuid
+  adjustmentId       String?   @map("adjustment_id") @db.Uuid
   customerId         String    @map("customer_id") @db.Uuid
   workOrderId        String?   @map("work_order_id") @db.Uuid
   projectId          String?   @map("project_id") @db.Uuid
@@ -1235,6 +1244,7 @@ model BillableItem {
   timeEntry          TimeEntry? @relation(fields: [timeEntryId], references: [id], onDelete: Restrict)
   timeEntryPart      TimeEntryPart? @relation(fields: [timeEntryPartId], references: [id], onDelete: Restrict)
   stockMovement      StockMovement? @relation(fields: [stockMovementId], references: [id], onDelete: Restrict)
+  adjustment         FinancialAdjustment? @relation("BillableItemAdjustment", fields: [adjustmentId], references: [id], onDelete: Restrict)
   customer           Customer  @relation(fields: [customerId], references: [id], onDelete: Restrict)
   workOrder          WorkOrder? @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
   allocations        BillingAllocation[]
@@ -1244,6 +1254,7 @@ model BillableItem {
   @@index([companyId, timeEntryPartId])
   @@index([companyId, stockMovementId])
   @@index([companyId, workOrderId])
+  @@index([companyId, adjustmentId])
   @@map("billable_items")
 }
 
@@ -1273,6 +1284,7 @@ model InvoiceLine {
   creditsInvoiceLine    InvoiceLine? @relation("InvoiceLineCredits", fields: [creditsInvoiceLineId], references: [id], onDelete: Restrict)
   creditLines           InvoiceLine[] @relation("InvoiceLineCredits")
   allocations           BillingAllocation[]
+  financialAdjustments  FinancialAdjustment[]
 
   @@unique([companyId, invoiceId, lineNumber])
   @@index([companyId, invoiceId])
@@ -1299,6 +1311,51 @@ model BillingAllocation {
   @@index([companyId, invoiceLineId])
   @@index([companyId, releasedAt])
   @@map("billing_allocations")
+}
+
+model FinancialAdjustment {
+  id                         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId                  String    @map("company_id") @db.Uuid
+  domain                     String
+  kind                       String
+  timeEntryId                String    @map("time_entry_id") @db.Uuid
+  payrollExportId            String?   @map("payroll_export_id") @db.Uuid
+  payrollExportLineId        String?   @map("payroll_export_line_id") @db.Uuid
+  invoiceId                  String?   @map("invoice_id") @db.Uuid
+  invoiceLineId              String?   @map("invoice_line_id") @db.Uuid
+  originalMinutes            Int       @map("original_minutes")
+  correctedMinutes           Int       @map("corrected_minutes")
+  minutesDelta               Int       @map("minutes_delta")
+  billingOriginalMinutes     Int?      @map("billing_original_minutes")
+  billingMinutesDelta        Int?      @map("billing_minutes_delta")
+  originalHourlyRate         Decimal?  @map("original_hourly_rate") @db.Decimal(12, 2)
+  correctedHourlyRate        Decimal?  @map("corrected_hourly_rate") @db.Decimal(12, 2)
+  amountDelta                Decimal   @map("amount_delta") @db.Decimal(14, 2)
+  billingAmountDelta         Decimal?  @map("billing_amount_delta") @db.Decimal(14, 2)
+  reason                     String
+  actorUserId                String    @map("actor_user_id") @db.Uuid
+  status                     String    @default("recorded")
+  resultPayrollExportLineId  String?   @map("result_payroll_export_line_id") @db.Uuid
+  resultBillableItemId       String?   @map("result_billable_item_id") @db.Uuid
+  appliedAt                  DateTime? @map("applied_at")
+  createdAt                  DateTime  @default(now()) @map("created_at")
+  updatedAt                  DateTime  @updatedAt @map("updated_at")
+
+  company                    Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  timeEntry                  TimeEntry @relation(fields: [timeEntryId], references: [id], onDelete: Restrict)
+  actor                      User      @relation("FinancialAdjustmentActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  payrollExport              PayrollExport? @relation(fields: [payrollExportId], references: [id], onDelete: Restrict)
+  invoice                    Invoice?  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  invoiceLine                InvoiceLine? @relation(fields: [invoiceLineId], references: [id], onDelete: Restrict)
+  payrollLines               PayrollExportLine[] @relation("PayrollLineAdjustment")
+  billableItems              BillableItem[] @relation("BillableItemAdjustment")
+
+  @@index([companyId, timeEntryId])
+  @@index([companyId, domain, status])
+  @@index([companyId, payrollExportId])
+  @@index([companyId, invoiceId])
+  @@index([companyId, createdAt])
+  @@map("financial_adjustments")
 }
 
 model InvoiceTimeLine {

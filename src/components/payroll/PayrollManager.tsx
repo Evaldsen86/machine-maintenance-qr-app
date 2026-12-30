@@ -206,6 +206,9 @@ const PayrollDemoManager: React.FC<PayrollManagerProps> = ({
         <CardDescription>
           Generer og administrer lønsedler baseret på godkendte tidsregistreringer
         </CardDescription>
+        <p className="text-sm text-muted-foreground">
+          Justeringer efter løneksport gemmes kun i API-tilstand. Demoen gemmer ikke en API-justering.
+        </p>
       </CardHeader>
       
       <CardContent className="space-y-4">
@@ -356,6 +359,28 @@ type PayrollLine = {
   hourlyRate?: number | null;
   lineAmount?: number | null;
   billingStatus?: string | null;
+  kind?: string | null;
+  adjustmentId?: string | null;
+};
+
+type AdjustmentRow = {
+  id: string;
+  domain: string;
+  kind: string;
+  timeEntryId: string;
+  timeEntryUserName?: string | null;
+  payrollExportId?: string | null;
+  invoiceId?: string | null;
+  invoiceNumber?: string | null;
+  originalMinutes: number;
+  correctedMinutes: number;
+  minutesDelta: number;
+  reason: string;
+  actorUserId: string;
+  actorName?: string | null;
+  status: string;
+  createdAt: string;
+  amountDelta?: number | null;
 };
 
 type PayrollExportRow = {
@@ -385,6 +410,12 @@ const PayrollApiManager = () => {
   const [periodStart, setPeriodStart] = useState(toDateInputValue(new Date()).slice(0, 8) + '01');
   const [periodEnd, setPeriodEnd] = useState(toDateInputValue(new Date()));
   const [error, setError] = useState<string | null>(null);
+  const [adjustments, setAdjustments] = useState<AdjustmentRow[]>([]);
+  const [adjustmentCandidates, setAdjustmentCandidates] = useState<AdjustmentRow[]>([]);
+  const [adjustLine, setAdjustLine] = useState<PayrollLine | null>(null);
+  const [adjustMinutes, setAdjustMinutes] = useState('');
+  const [adjustReason, setAdjustReason] = useState('');
+  const [adjustKind, setAdjustKind] = useState<'correction' | 'reversal'>('correction');
 
   const selectedPeriod = periods.find((period) => period.id === selectedPeriodId) || periods[0] || null;
   const draft = selectedPeriod?.exports.find((item) => item.status === 'draft') || null;
@@ -411,15 +442,28 @@ const PayrollApiManager = () => {
 
   useEffect(() => {
     loadPeriods()
-      .then((period) => (period ? loadCandidates(period.id) : undefined))
+      .then(async (period) => {
+        if (period) await loadCandidates(period.id);
+        await loadAdjustments();
+      })
       .catch((err) => setError(err instanceof ApiClientError ? err.message : 'Lønperioderne kunne ikke hentes'));
     // First load only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const loadAdjustments = async () => {
+    const [rows, candidates] = await Promise.all([
+      api<AdjustmentRow[]>('/financial-adjustments'),
+      api<AdjustmentRow[]>('/financial-adjustments/payroll-candidates'),
+    ]);
+    setAdjustments(rows);
+    setAdjustmentCandidates(candidates);
+  };
+
   const refresh = async (periodId = selectedPeriod?.id) => {
     const period = await loadPeriods(periodId);
     if (period) await loadCandidates(period.id);
+    await loadAdjustments();
   };
 
   const createPeriod = async () => {
@@ -483,6 +527,59 @@ const PayrollApiManager = () => {
       toast({
         variant: 'destructive',
         title: 'Lønperioden blev ikke afsluttet',
+        description: err instanceof ApiClientError ? err.message : undefined,
+      });
+    }
+  };
+
+  const correctedPayrollBalance = (line: PayrollLine) => {
+    const latest = adjustments.find(
+      (row) => row.timeEntryId === line.timeEntryId && (row.domain === 'payroll' || row.domain === 'both')
+    );
+    return latest ? latest.correctedMinutes : line.minutes;
+  };
+
+  const submitAdjustment = async () => {
+    if (!adjustLine) return;
+    const reason = adjustReason.trim();
+    if (!reason) {
+      toast({ variant: 'destructive', title: 'Angiv en begrundelse for justeringen' });
+      return;
+    }
+    try {
+      await api('/financial-adjustments', 'POST', {
+        timeEntryId: adjustLine.timeEntryId,
+        domain: 'payroll',
+        kind: adjustKind,
+        correctedMinutes: adjustKind === 'reversal' ? 0 : Number(adjustMinutes),
+        reason,
+      });
+      setAdjustLine(null);
+      setAdjustReason('');
+      setAdjustMinutes('');
+      await refresh(selectedPeriod?.id);
+      toast({ title: 'Justeringen er gemt', description: 'Den oprindelige eksport er uændret.' });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Justeringen blev ikke gemt',
+        description: err instanceof ApiClientError ? err.message : undefined,
+      });
+    }
+  };
+
+  const addAdjustmentCandidates = async () => {
+    try {
+      const currentDraft = await ensureDraft();
+      await api(`/payroll-exports/${currentDraft.id}/adjustments`, 'POST', {
+        adjustmentIds: adjustmentCandidates.map((row) => row.id),
+      });
+      await refresh(selectedPeriod?.id);
+      toast({ title: 'Justeringer er lagt på kladden' });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Justeringerne blev ikke tilføjet',
         description: err instanceof ApiClientError ? err.message : undefined,
       });
     }
@@ -649,26 +746,45 @@ const PayrollApiManager = () => {
                   {canSeeCost && <TableHead>Gemt kostpris</TableHead>}
                   {canSeeCost && <TableHead>Beløb</TableHead>}
                   <TableHead>Fakturering</TableHead>
-                  {draft && <TableHead></TableHead>}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {activeExport.lines.map((line) => (
-                  <TableRow key={line.id}>
-                    <TableCell>{line.userName}</TableCell>
-                    <TableCell>{line.minutes}</TableCell>
-                    {canSeeCost && <TableCell>{line.hourlyRate ?? '—'}</TableCell>}
-                    {canSeeCost && <TableCell>{line.lineAmount ?? '—'}</TableCell>}
-                    <TableCell>{line.billingStatus}</TableCell>
-                    {draft && (
-                      <TableCell>
-                        <Button variant="ghost" size="sm" onClick={() => removeLine(line.id)}>Fjern</Button>
-                      </TableCell>
-                    )}
+                    {(draft || finalized) && <TableHead></TableHead>}
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {activeExport.lines.map((line) => (
+                    <TableRow key={line.id}>
+                      <TableCell>
+                        {line.userName}
+                        {line.kind === 'adjustment' ? ' · Justering' : ''}
+                      </TableCell>
+                      <TableCell>{line.minutes}</TableCell>
+                      {canSeeCost && <TableCell>{line.hourlyRate ?? '—'}</TableCell>}
+                      {canSeeCost && <TableCell>{line.lineAmount ?? '—'}</TableCell>}
+                      <TableCell>{line.billingStatus}</TableCell>
+                      {draft && (
+                        <TableCell>
+                          <Button variant="ghost" size="sm" onClick={() => removeLine(line.id)}>Fjern</Button>
+                        </TableCell>
+                      )}
+                      {finalized && line.kind !== 'adjustment' && (
+                        <TableCell>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setAdjustLine(line);
+                              setAdjustKind('correction');
+                              setAdjustMinutes(String(correctedPayrollBalance(line)));
+                              setAdjustReason('');
+                            }}
+                          >
+                            Justér
+                          </Button>
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             <div className="flex flex-wrap gap-2">
               {draft && (
                 <Button onClick={finalize} disabled={draft.lines.length === 0}>
@@ -683,6 +799,83 @@ const PayrollApiManager = () => {
             {finalized && (
               <Badge variant="outline">Eksporteret · {draftMinutes === 0 ? activeExport.totalMinutes : activeExport.totalMinutes} minutter</Badge>
             )}
+          </CardContent>
+        </Card>
+      )}
+
+      {adjustLine && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Justér eksporteret tid</CardTitle>
+            <CardDescription>
+              Original eksport: {adjustLine.userName} · {adjustLine.minutes} minutter. Korrigeret saldo: {correctedPayrollBalance(adjustLine)} minutter. Den afsluttede eksport ændres ikke.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={adjustKind === 'reversal'}
+                onChange={(e) => setAdjustKind(e.target.checked ? 'reversal' : 'correction')}
+              />
+              Fuld tilbageførsel
+            </label>
+            {adjustKind !== 'reversal' && (
+              <div className="space-y-2">
+                <label className="text-sm font-medium">Korrigerede minutter</label>
+                <Input value={adjustMinutes} onChange={(e) => setAdjustMinutes(e.target.value)} />
+              </div>
+            )}
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Begrundelse</label>
+              <Textarea value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)} />
+            </div>
+            <div className="flex gap-2">
+              <Button onClick={submitAdjustment}>Gem justering</Button>
+              <Button variant="ghost" onClick={() => setAdjustLine(null)}>Annuller</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {selectedPeriod?.status === 'open' && adjustmentCandidates.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Åbne lønjusteringer</CardTitle>
+            <CardDescription>Kun differencen kan eksporteres senere, og kun via justeringen.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {adjustmentCandidates.map((row) => (
+              <div key={row.id} className="rounded-lg border p-3 text-sm">
+                <div className="font-medium">{row.timeEntryUserName || row.timeEntryId}</div>
+                <div>Original {row.originalMinutes} min · rettet {row.correctedMinutes} min · difference {row.minutesDelta} min</div>
+                <div>Begrundelse: {row.reason}</div>
+                <div>Aktør: {row.actorName || row.actorUserId}</div>
+              </div>
+            ))}
+            <Button onClick={addAdjustmentCandidates}>Tilføj justeringer til kladde</Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {adjustments.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Justeringer</CardTitle>
+            <CardDescription>Hver justering har begrundelse, aktør og henvisning til originalen.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {adjustments.map((row) => (
+              <div key={row.id} className="rounded-lg border p-3 text-sm space-y-1">
+                <div className="font-medium">{row.timeEntryUserName || 'Tidsregistrering'} · {row.kind === 'reversal' ? 'Tilbageførsel' : 'Rettelse'}</div>
+                <div>Original tid: {row.timeEntryId}</div>
+                {row.payrollExportId && <div>Løneksport: {row.payrollExportId}</div>}
+                {row.invoiceNumber && <div>Faktura: {row.invoiceNumber}</div>}
+                <div>Original {row.originalMinutes} min · justeret {row.correctedMinutes} min</div>
+                <div>Begrundelse: {row.reason}</div>
+                <div>Aktør: {row.actorName || row.actorUserId}</div>
+              </div>
+            ))}
           </CardContent>
         </Card>
       )}

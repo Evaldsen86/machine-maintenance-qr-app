@@ -21,6 +21,10 @@ const addLinesBodySchema = z.object({
   timeEntryIds: z.array(z.string().uuid()).min(1).max(500),
 });
 
+const addAdjustmentsBodySchema = z.object({
+  adjustmentIds: z.array(z.string().uuid()).min(1).max(500),
+});
+
 const payrollCandidatesQuerySchema = z.object({
   payrollPeriodId: z.string().uuid(),
 });
@@ -35,6 +39,7 @@ module.exports = {
   createPeriodBodySchema,
   createExportBodySchema,
   addLinesBodySchema,
+  addAdjustmentsBodySchema,
   payrollCandidatesQuerySchema,
   lineParamSchema,
 };

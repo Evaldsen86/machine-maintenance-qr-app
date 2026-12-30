@@ -175,6 +175,7 @@ const serializeItem = (item, auth, extras = {}) => {
   const result = {
     id: item.id,
     sourceType: item.sourceType,
+    adjustmentId: item.adjustmentId || null,
     description: item.description,
     customerId: item.customerId,
     customerName: item.customer?.name || extras.customerName || null,
@@ -381,8 +382,11 @@ const voidUnallocatedTimeItem = async (tx, companyId, timeEntryId) => {
 
 const upsertBillableItem = async (tx, data) => {
   const where = { companyId: data.companyId, voidedAt: null };
-  if (data.timeEntryId) where.timeEntryId = data.timeEntryId;
-  else if (data.stockMovementId) where.stockMovementId = data.stockMovementId;
+  if (data.adjustmentId) where.adjustmentId = data.adjustmentId;
+  else if (data.timeEntryId) {
+    where.timeEntryId = data.timeEntryId;
+    where.adjustmentId = null;
+  } else if (data.stockMovementId) where.stockMovementId = data.stockMovementId;
   else if (data.timeEntryPartId) where.timeEntryPartId = data.timeEntryPartId;
   const existing = await tx.billableItem.findFirst({ where });
   if (existing) return refreshUnallocatedItem(tx, existing, data);
@@ -728,8 +732,8 @@ const listUninvoiced = async (auth) => {
   const open = [];
   for (const item of items) {
     if (remainingQuantity(item) <= 0) continue;
-    if (item.timeEntryId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) continue;
-    if (item.timeEntryId && Number(item.timeEntry?.billableMinutes || 0) <= 0) continue;
+    if (item.timeEntryId && !item.adjustmentId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) continue;
+    if (item.timeEntryId && !item.adjustmentId && Number(item.timeEntry?.billableMinutes || 0) <= 0) continue;
     if (await sourceUnavailable(prisma, auth.companyId, item)) continue;
     const invoices = await invoicesForItem(auth.companyId, item.id);
     open.push(serializeItem(item, auth, { invoices }));
@@ -823,13 +827,13 @@ const createDraft = async (auth, body, req) => {
       if (remainingQuantity(item) <= 0) {
         throw new ApiError(409, "Source is already billed or reserved on a draft");
       }
-      if (item.timeEntryId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) {
+      if (item.timeEntryId && !item.adjustmentId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) {
         throw new ApiError(409, "Source is already billed or reserved on a draft");
       }
-      if (item.timeEntryId && Number(item.timeEntry?.billableMinutes || 0) <= 0) {
+      if (item.timeEntryId && !item.adjustmentId && Number(item.timeEntry?.billableMinutes || 0) <= 0) {
         throw new ApiError(409, "Source is no longer available for invoicing");
       }
-      if (item.timeEntryId && qty(item.quantity) !== qty(item.timeEntry.billableMinutes)) {
+      if (item.timeEntryId && !item.adjustmentId && qty(item.quantity) !== qty(item.timeEntry.billableMinutes)) {
         throw new ApiError(409, "Billable minutes changed; review the source before drafting");
       }
       if (await sourceUnavailable(tx, auth.companyId, item)) {
@@ -1025,8 +1029,61 @@ const removeDraftLine = async (auth, id, lineId, req) => {
   return serializeInvoice(await loadInvoice(auth.companyId, id), auth);
 };
 
+const assertAdjustmentExtraWithinBilledBalance = async (tx, companyId, item) => {
+  const latest = await tx.financialAdjustment.findFirst({
+    where: {
+      companyId,
+      timeEntryId: item.timeEntryId,
+      domain: { in: ["billing", "both"] },
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+  if (!latest) return;
+
+  const original = await tx.billableItem.findFirst({
+    where: { companyId, timeEntryId: item.timeEntryId, adjustmentId: null, voidedAt: null },
+    include: {
+      allocations: {
+        where: { releasedAt: null },
+        include: { invoiceLine: { include: { invoice: true } } },
+      },
+    },
+  });
+  const originalFinal = (original?.allocations || []).find((row) => {
+    const invoice = row.invoiceLine?.invoice;
+    return invoice && !invoice.deletedAt && invoice.kind === "invoice" && isFinalizedStatus(invoice.status);
+  });
+  if (!originalFinal) return;
+
+  const extras = await tx.billableItem.findMany({
+    where: { companyId, timeEntryId: item.timeEntryId, adjustmentId: { not: null }, voidedAt: null },
+    include: {
+      allocations: {
+        where: { releasedAt: null },
+        include: { invoiceLine: { include: { invoice: true } } },
+      },
+    },
+  });
+  let finalizedExtra = 0;
+  for (const extra of extras) {
+    if (extra.id === item.id) continue;
+    const finalized = (extra.allocations || []).find((row) => {
+      const invoice = row.invoiceLine?.invoice;
+      return invoice && !invoice.deletedAt && invoice.kind === "invoice" && isFinalizedStatus(invoice.status);
+    });
+    if (finalized) finalizedExtra += Number(finalized.quantity || extra.quantity);
+  }
+  const billedAfter = Number(originalFinal.quantity || 0) + finalizedExtra + Number(item.quantity || 0);
+  if (billedAfter > Number(latest.correctedMinutes)) {
+    throw new ApiError(409, "Draft minutes exceed the corrected billed balance");
+  }
+};
+
 const timeLineIsCurrent = (line, item) => {
   if (!item?.timeEntryId) return true;
+  if (item.adjustmentId) {
+    return qty(line.quantity) === qty(item.quantity) && money(line.lineTotal) === money(item.amount);
+  }
   const minutes = Number(item.timeEntry?.billableMinutes || 0);
   if (minutes <= 0) return false;
   if (qty(line.quantity) !== qty(minutes)) return false;
@@ -1059,11 +1116,14 @@ const finalizeInvoice = async (auth, id, req) => {
             where: { id: allocation.billableItemId, companyId: auth.companyId },
             include: { timeEntry: true, timeEntryPart: true, stockMovement: true },
           });
-          if (!item || (await sourceUnavailable(tx, auth.companyId, item))) {
+          if (!item || item.voidedAt || (await sourceUnavailable(tx, auth.companyId, item))) {
             throw new ApiError(409, "Source is no longer available for invoicing");
           }
           if (!timeLineIsCurrent(line, item)) {
             throw new ApiError(409, "Billable minutes changed; review the draft before finalizing");
+          }
+          if (item.adjustmentId) {
+            await assertAdjustmentExtraWithinBilledBalance(tx, auth.companyId, item);
           }
         }
       }
@@ -1118,6 +1178,15 @@ const finalizeInvoice = async (auth, id, req) => {
         }
       }
       for (const timeEntryId of timeEntryIds) {
+        const extras = await tx.billableItem.findMany({
+          where: { companyId: auth.companyId, timeEntryId, adjustmentId: { not: null }, voidedAt: null },
+          include: { allocations: { where: { releasedAt: null } } },
+        });
+        for (const extra of extras) {
+          if (extra.allocations.length === 0) {
+            await tx.billableItem.update({ where: { id: extra.id }, data: { voidedAt: new Date() } });
+          }
+        }
         await refreshTimeEntryBillingStatus(tx, auth.companyId, timeEntryId);
       }
     } else {
@@ -1238,8 +1307,10 @@ const getSourceInvoices = async (auth, sourceType, sourceId) => {
   requireRead(auth);
   await syncCompanyBillableItems(auth.companyId);
   const where = { companyId: auth.companyId, voidedAt: null };
-  if (sourceType === "time") where.timeEntryId = sourceId;
-  else if (sourceType === "time_entry_part") where.timeEntryPartId = sourceId;
+  if (sourceType === "time") {
+    where.timeEntryId = sourceId;
+    where.adjustmentId = null;
+  } else if (sourceType === "time_entry_part") where.timeEntryPartId = sourceId;
   else where.stockMovementId = sourceId;
 
   let item = await prisma.billableItem.findFirst({
