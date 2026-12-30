@@ -1,6 +1,27 @@
 # Automation Engine Design
 
-**Status: Design only. Nothing in this document is implemented unless marked as existing.**
+**Status: First slice implemented (see below). Everything else is design only unless marked as existing.**
+
+## Implemented: first slice
+
+Code: `backend/src/jobs/`, `backend/src/automation/`, `backend/src/routes/v1/automation.routes.js`, `src/pages/Automation.tsx`, `src/components/NotificationBell.tsx`. Migration `20261230120000_jobs_and_automation`.
+
+- **Worker:** `npm run worker` (or the `worker` service in `docker-compose.yml`); `npm run worker:once` in `backend/` drains the queue. `Job`, `JobSchedule` and a per-attempt `JobAttempt` history. Backoff starts at 30 seconds and doubles. Settings are listed in `backend/.env.example`.
+- **`workshop.timer_running`:** checks every 15 minutes by default for `status = active` and `endTime IS NULL` after 10 hours. Notifies the owner. Optional escalation steps go to leaders or admins `afterHours` later, through a delayed `automation.escalate` job and the regular check.
+- **`workshop.approval_pending`:** daily at 08:00 company time by default for `submitted` entries waiting over 48 hours. Each approver gets one digest of newly due entries. Each submission is reminded once per recipient.
+- **Schedules:** interval, daily or weekdays. Cron support is limited to `M H * * DOW`.
+- **Resolution:** `timeEntryService` withdraws unsent mail and hides notifications in the same transaction. The dispatcher rechecks rule, entry and recipient before sending.
+- **Permissions:** admins manage, leaders read. Recipients are internal users only; leader-targeted steps fall back to admins.
+- **API:** as in section 6, plus `GET /automation/status`, `PUT /automation/timezone` and `GET /automation/deliveries`. Capabilities in `accessControl.js` replace `requirePermission`, so users with the `admin` role are covered.
+- **Limits:** 500 deliveries per run; five consecutive dead runs pause the rule and notify admins. Finished jobs and empty executions are pruned after 30 days.
+
+Differences from the full design:
+
+- One rule per type and company. No `DomainEvent`, event triggers, templates, responsible user or action config.
+- The immediate `time_entry_submitted` notification stays on `CompanyNotificationSetting`. The approval reminder is a separate, delayed message and only borrows that setting's internal recipients as a default.
+- Deduplication for digests is per entry, so a later run never repeats an entry.
+- Optional links (`jobScheduleId`, `emailOutboxId`, `notificationId`, `recipientUserId`) have no foreign key; required links are composite.
+- The UI is its own page, `/automation`. There is no API-backed time screen yet, so reminders link to the app without a direct action.
 
 Related: [Email service](EMAIL_SERVICE_DESIGN.md), [Self-hosted architecture](SELF_HOSTED_ARCHITECTURE.md), [Reminders design](REMINDERS_DESIGN.md), [Existing email notifications](EMAIL_NOTIFICATIONS.md), [KPI roadmap](KPI_ROADMAP.md), [Financial traceability](FINANCIAL_TRACEABILITY_DESIGN.md), [Rental management](RENTAL_MANAGEMENT_DESIGN.md), [Recurring billing](RECURRING_BILLING_DESIGN.md), [AI integration](AI_INTEGRATION_ARCHITECTURE.md).
 

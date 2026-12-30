@@ -24,6 +24,9 @@ P0 and P1 together are the cost of reaching an internal pilot on PostgreSQL. A n
 | P0-3 Disable mock fallback | Done: `npm run demo` only, `/auth/me`, all roles mapped |
 | P0-4 Harden seed and secrets | Done |
 | Public QR access | Done; see [PUBLIC_QR_ACCESS_DESIGN.md](PUBLIC_QR_ACCESS_DESIGN.md) |
+| P1-14 Reliable email outbox | Done; dispatched by the worker |
+| P1-18 Background job worker | Done except `DomainEvent` |
+| P2-10 Automation engine core | First slice done with two time reminders; see [AUTOMATION_ENGINE_DESIGN.md](AUTOMATION_ENGINE_DESIGN.md) |
 | Startup switch to PostgreSQL | `npm start`/`npm run dev` verified; Docker verification stays in P0-5 |
 
 ## P0: Critical blockers
@@ -219,6 +222,8 @@ Audit logins and all administrative writes; read-only audit API.
 
 ### P1-14 Reliable email outbox and scheduler
 
+**Status: Done.**
+
 Fix starvation and stuck rows, enqueue in the transaction, run a scheduler.
 
 - **Affected files:** `backend/src/email/emailOutboxService.js`, `emailDispatcher.js`, `backend/src/jobs/*`
@@ -262,6 +267,8 @@ Import machines, users, customers and stock; write short user instructions.
 - **Risks:** Poor source data
 
 ### P1-18 Background job worker
+
+**Status: Mostly done.** Remaining: `DomainEvent` outbox and Docker verification.
 
 PostgreSQL `Job` queue, `JobSchedule`, `DomainEvent` outbox and the worker process. See SELF_HOSTED_ARCHITECTURE.md.
 
@@ -385,6 +392,8 @@ Execute LEGACY_CLEANUP_PLAN.md and the MongoDB steps of SUPABASE_REMOVAL_PLAN.md
 - **Risks:** Removing something still used
 
 ### P2-10 Automation engine core
+
+**Status: First slice done** (timer and approval reminders). Remaining: event triggers, dry-run UI and further rule types.
 
 `AutomationRule`, executions, deliveries, in-app notifications, escalation, dedup and an admin UI. See AUTOMATION_ENGINE_DESIGN.md.
 

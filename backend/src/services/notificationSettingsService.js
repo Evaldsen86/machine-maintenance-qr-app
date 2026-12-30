@@ -196,5 +196,6 @@ module.exports = {
   getSetting,
   upsertSetting,
   defaultForType,
+  validateRecipientConfig,
   KNOWN_TYPES,
 };

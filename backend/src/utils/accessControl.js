@@ -19,6 +19,9 @@ const capabilitiesFor = (auth) => ({
   managePublicQr: canManagePublicQr(auth),
   readTimeEntries: Boolean(isLeader(auth) || isTechnician(auth)),
   readAllTimeEntries: Boolean(isLeader(auth)),
+  // Automation shows all time entries: leaders may read, only admins may change.
+  readAutomation: Boolean(isLeader(auth)),
+  manageAutomation: Boolean(isAdmin(auth)),
 });
 
 module.exports = { PERMISSIONS, capabilitiesFor };

@@ -1,6 +1,6 @@
 # Email Service Design
 
-**Status: Design only. Nothing in this document is implemented unless marked as existing.**
+**Status: Design only, except rollout step 1.** P1-14 is implemented: the worker dispatches through per-company `email.process_outbox` jobs, claims use `FOR UPDATE SKIP LOCKED` with `lockedBy`/`lockedUntil`, exhausted rows are excluded in SQL, enqueue accepts a transaction, and `source`, `transport`, `isSimulated` and `cancelReason` exist. Exhausted rows stay `failed` with `attemptCount >= maxAttempts`; the `dead` status and per-company uniqueness are deferred. The `time_entry_submitted` hook still enqueues after commit.
 
 Related: [Existing email notifications](EMAIL_NOTIFICATIONS.md), [Automation engine](AUTOMATION_ENGINE_DESIGN.md), [Self-hosted architecture](SELF_HOSTED_ARCHITECTURE.md), [Financial traceability](FINANCIAL_TRACEABILITY_DESIGN.md), [Rental management](RENTAL_MANAGEMENT_DESIGN.md), [Recurring billing](RECURRING_BILLING_DESIGN.md), [AI integration](AI_INTEGRATION_ARCHITECTURE.md).
 

@@ -24,6 +24,8 @@ export interface Capabilities {
   managePublicQr: boolean;
   readTimeEntries: boolean;
   readAllTimeEntries: boolean;
+  readAutomation?: boolean;
+  manageAutomation?: boolean;
 }
 
 export interface Location {

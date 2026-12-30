@@ -24,7 +24,7 @@ const createSmtpEmailProvider = (config) => {
 
   return {
     name: "smtp",
-    async send({ to, subject, text, html, headers }) {
+    async send({ to, subject, text, html, headers, messageId }) {
       const info = await transporter.sendMail({
         from: config.from,
         to,
@@ -32,6 +32,7 @@ const createSmtpEmailProvider = (config) => {
         text,
         html,
         headers,
+        messageId,
       });
       return {
         messageId: info.messageId || null,

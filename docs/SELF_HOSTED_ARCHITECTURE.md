@@ -134,6 +134,8 @@ The backend and worker call an AI endpoint configured by `AI_ENABLED` (default `
 
 ## 5. Background jobs
 
+> **Implemented** in `backend/src/jobs/` with a `worker` Compose service (unverified in Docker), `JobAttempt` history and a `WorkerHeartbeat` table. `DomainEvent` and the `migrate` service are not built yet.
+
 This section defines the queue. [AUTOMATION_ENGINE_DESIGN.md](AUTOMATION_ENGINE_DESIGN.md) describes how automation uses it.
 
 ### 5.1 Models

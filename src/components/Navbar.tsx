@@ -31,7 +31,8 @@ import {
   GraduationCap,
   Package,
   Archive,
-  Clock
+  Clock,
+  Zap
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { canRegisterTime as demoCanRegisterTime, canAccessInventory as demoCanAccessInventory, canAccessInvoices as demoCanAccessInvoices } from '@/utils/rolePermissions';
@@ -43,6 +44,8 @@ const canAccessInventory = (role?: string) => isDemoMode && demoCanAccessInvento
 const canAccessInvoices = (role?: string) => isDemoMode && demoCanAccessInvoices(role);
 import { useIsMobile } from '@/hooks/use-mobile';
 import QRScanner from './QRScanner';
+import NotificationBell from './NotificationBell';
+import { isApiConfigured } from '@/lib/apiClient';
 
 const Navbar: React.FC = () => {
   const { user, logout, isAuthenticated, canManageUsers } = useAuth();
@@ -51,6 +54,8 @@ const Navbar: React.FC = () => {
   const [showQRScanner, setShowQRScanner] = useState(false);
   const isMobile = useIsMobile();
   const canOpenSettings = isAuthenticated && (user?.role === 'admin' || Boolean(user?.capabilities?.managePublicQr));
+  const serverMode = isApiConfigured();
+  const canOpenAutomation = serverMode && isAuthenticated && Boolean(user?.capabilities?.readAutomation);
   const homeLabel = isDemoMode ? 'Dashboard' : 'Maskiner';
 
   const isActive = (path: string) => {
@@ -211,7 +216,20 @@ const Navbar: React.FC = () => {
                       </Link>
                     </SheetClose>
                   )}
-                  {canOpenSettings && (
+                  {canOpenAutomation && (
+                    <SheetClose asChild>
+                      <Link
+                        to="/automation"
+                        className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm ${
+                          isActive('/automation') ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary'
+                        }`}
+                      >
+                        <Zap className="h-4 w-4" />
+                        Automatisering
+                      </Link>
+                    </SheetClose>
+                  )}
+                    {canOpenSettings && (
                     <>
                       <SheetClose asChild>
                         <Link 
@@ -323,6 +341,17 @@ const Navbar: React.FC = () => {
                     </Link>
                   </>
                 )}
+                {canOpenAutomation && (
+                  <Link
+                    to="/automation"
+                    className={`flex items-center gap-1 text-sm font-medium transition-colors hover:text-primary ${
+                      isActive('/automation') ? 'text-primary' : 'text-muted-foreground'
+                    }`}
+                  >
+                    <Zap className="h-4 w-4 mr-1" />
+                    Automatisering
+                  </Link>
+                )}
                 {canOpenSettings && (
                   <>
                     <Link 
@@ -354,6 +383,7 @@ const Navbar: React.FC = () => {
           </nav>
           
           <div className="flex items-center gap-2 shrink-0">
+            {serverMode && isAuthenticated && user && <NotificationBell key={user.id} />}
             {isAuthenticated ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

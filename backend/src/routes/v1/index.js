@@ -10,6 +10,7 @@ const timeEntriesRoutes = require("./timeEntries.routes");
 const taskRoutes = require("./tasks.routes");
 const notificationSettingsRoutes = require("./notificationSettings.routes");
 const emailOutboxRoutes = require("./emailOutbox.routes");
+const { automationRouter, notificationsRouter } = require("./automation.routes");
 const internalJobsRoutes = require("./internalJobs.routes");
 
 const router = express.Router();
@@ -29,6 +30,8 @@ router.use("/time-entries", timeEntriesRoutes);
 router.use("/tasks", taskRoutes);
 router.use("/notification-settings", notificationSettingsRoutes);
 router.use("/email-outbox", emailOutboxRoutes);
+router.use("/automation", automationRouter);
+router.use("/notifications", notificationsRouter);
 router.use("/internal/jobs", internalJobsRoutes);
 
 module.exports = router;
