@@ -226,4 +226,111 @@ describe("Time entries API (integration)", () => {
       .set("Authorization", `Bearer ${techToken}`);
     expect(res.status).toBe(403);
   });
+
+  test("Concurrent starts create only one running timer", async () => {
+    const payload = { machineId, description: "Concurrent start" };
+    const [first, second] = await Promise.all([
+      request(app).post("/api/v1/time-entries/start").set("Authorization", `Bearer ${techToken}`).send(payload),
+      request(app).post("/api/v1/time-entries/start").set("Authorization", `Bearer ${techToken}`).send(payload),
+    ]);
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([201, 409]);
+    const winner = first.status === 201 ? first : second;
+    const running = await prisma.timeEntry.count({
+      where: { companyId, userId: (await prisma.user.findFirst({ where: { email: techEmail } })).id, approvalStatus: "running", deletedAt: null },
+    });
+    expect(running).toBe(1);
+    await request(app)
+      .post(`/api/v1/time-entries/${winner.body.data.id}/stop`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ endTime: futureEndTime() });
+    await request(app).post(`/api/v1/time-entries/${winner.body.data.id}/submit`).set("Authorization", `Bearer ${techToken}`);
+  });
+
+  test("Technician gets 409 when changing a submitted or approved entry", async () => {
+    const startRes = await request(app)
+      .post("/api/v1/time-entries/start")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, description: "Lock test" });
+    const id = startRes.body.data.id;
+    await request(app).post(`/api/v1/time-entries/${id}/stop`).set("Authorization", `Bearer ${techToken}`).send({ endTime: futureEndTime() });
+    const submitted = await request(app).post(`/api/v1/time-entries/${id}/submit`).set("Authorization", `Bearer ${techToken}`);
+    expect(submitted.status).toBe(200);
+
+    const patchSubmitted = await request(app)
+      .patch(`/api/v1/time-entries/${id}`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ description: "Should be locked" });
+    expect(patchSubmitted.status).toBe(409);
+
+    const approved = await request(app)
+      .post(`/api/v1/time-entries/${id}/approve`)
+      .set("Authorization", `Bearer ${leaderToken}`)
+      .send({ leaderNotes: "Locked after approval" });
+    expect(approved.status).toBe(200);
+    expect(approved.body.data.payrollStatus).toBe("eligible");
+
+    const patchApproved = await request(app)
+      .patch(`/api/v1/time-entries/${id}`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ description: "Still locked" });
+    expect(patchApproved.status).toBe(409);
+  });
+
+  test("An invoiced entry can still be payable", async () => {
+    const startRes = await request(app)
+      .post("/api/v1/time-entries/start")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, description: "Invoice independence" });
+    const id = startRes.body.data.id;
+    await request(app).post(`/api/v1/time-entries/${id}/stop`).set("Authorization", `Bearer ${techToken}`).send({ endTime: futureEndTime() });
+    await request(app).post(`/api/v1/time-entries/${id}/submit`).set("Authorization", `Bearer ${techToken}`);
+    const approved = await request(app)
+      .post(`/api/v1/time-entries/${id}/approve`)
+      .set("Authorization", `Bearer ${leaderToken}`)
+      .send({});
+    expect(approved.status).toBe(200);
+    expect(approved.body.data.payrollStatus).toBe("eligible");
+
+    const invoiced = await request(app)
+      .patch(`/api/v1/time-entries/${id}/admin`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: "Mark billed without touching payroll", status: "invoiced" });
+    expect(invoiced.status).toBe(200);
+    expect(invoiced.body.data.billingStatus).toBe("billed");
+    expect(invoiced.body.data.payrollStatus).toBe("eligible");
+    expect(invoiced.body.data.approvalStatus).toBe("approved");
+    expect(invoiced.body.data.status).toBe("invoiced");
+  });
+
+  test("A stop that rounds to 0 minutes cannot be submitted", async () => {
+    const startRes = await request(app)
+      .post("/api/v1/time-entries/start")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId, description: "Zero minutes" });
+    const id = startRes.body.data.id;
+    const startTime = startRes.body.data.startTime;
+    const stopRes = await request(app)
+      .post(`/api/v1/time-entries/${id}/stop`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ endTime: startTime });
+    expect(stopRes.status).toBe(200);
+    expect(stopRes.body.data.durationMinutes).toBe(0);
+
+    const submitRes = await request(app)
+      .post(`/api/v1/time-entries/${id}/submit`)
+      .set("Authorization", `Bearer ${techToken}`);
+    expect(submitRes.status).toBe(400);
+
+    const next = await request(app)
+      .post("/api/v1/time-entries/start")
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ machineId });
+    expect(next.status).toBe(201);
+    await request(app)
+      .post(`/api/v1/time-entries/${next.body.data.id}/stop`)
+      .set("Authorization", `Bearer ${techToken}`)
+      .send({ endTime: futureEndTime() });
+    await request(app).post(`/api/v1/time-entries/${next.body.data.id}/submit`).set("Authorization", `Bearer ${techToken}`);
+  });
 });

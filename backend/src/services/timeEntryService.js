@@ -8,14 +8,32 @@ const {
   isLeader,
   isTechnician,
   canReadAllTimeEntries,
-  TECHNICIAN_EDITABLE_STATUSES,
 } = require("../utils/timeEntryRoles");
+const {
+  serializeTimeEntry,
+  serializeTimeEntries,
+  technicianCanEdit,
+  approvedFinance,
+  fieldsFromLegacyStatus,
+} = require("../utils/timeEntryStatus");
 
 const tenantWhere = (companyId, extra = {}) => ({
   companyId,
   deletedAt: null,
   ...extra,
 });
+
+const ENTRY_INCLUDE = {
+  user: { select: { id: true, fullName: true, email: true } },
+  machine: { select: { id: true, name: true } },
+  task: { select: { id: true, title: true } },
+  parts: { where: { deletedAt: null } },
+};
+
+const RUNNING_WHERE = {
+  approvalStatus: "running",
+  endTime: null,
+};
 
 const computeDuration = (startTime, endTime, breakMinutes = 0) => {
   const ms = new Date(endTime).getTime() - new Date(startTime).getTime();
@@ -46,12 +64,7 @@ const assertAdmin = (auth) => {
 const loadEntry = async (companyId, id) => {
   const entry = await prisma.timeEntry.findFirst({
     where: tenantWhere(companyId, { id }),
-    include: {
-      user: { select: { id: true, fullName: true, email: true } },
-      machine: { select: { id: true, name: true } },
-      task: { select: { id: true, title: true } },
-      parts: { where: { deletedAt: null } },
-    },
+    include: ENTRY_INCLUDE,
   });
   if (!entry) throw new ApiError(404, "Time entry not found");
   return entry;
@@ -65,8 +78,9 @@ const assertOwnOrLeader = (auth, entry) => {
 
 const assertCanEditAsTechnician = (auth, entry) => {
   if (entry.userId !== auth.userId) throw new ApiError(403, "Not your time entry");
-  if (!TECHNICIAN_EDITABLE_STATUSES.has(entry.status)) {
-    throw new ApiError(409, `Cannot edit time entry in status ${entry.status}`);
+  if (!technicianCanEdit(entry)) {
+    const locked = entry.approvalStatus || entry.status;
+    throw new ApiError(409, `Cannot edit time entry in status ${locked}`);
   }
 };
 
@@ -88,12 +102,31 @@ const auditCtx = (req) => ({
   userAgent: req.get("user-agent"),
 });
 
+const isUniqueConflict = (err) => err && err.code === "P2002";
+
+const conditionalUpdate = async (tx, { id, companyId, where, data }) => {
+  const result = await tx.timeEntry.updateMany({
+    where: tenantWhere(companyId, { id, ...where }),
+    data,
+  });
+  if (result.count !== 1) {
+    throw new ApiError(409, "Time entry was changed by another request");
+  }
+  return tx.timeEntry.findFirst({
+    where: tenantWhere(companyId, { id }),
+    include: ENTRY_INCLUDE,
+  });
+};
+
+const findRunningTimer = (companyId, userId) =>
+  prisma.timeEntry.findFirst({
+    where: tenantWhere(companyId, { userId, ...RUNNING_WHERE }),
+  });
+
 const startTimer = async (auth, body, req) => {
   assertTechnician(auth);
 
-  const existingActive = await prisma.timeEntry.findFirst({
-    where: tenantWhere(auth.companyId, { userId: auth.userId, status: "active" }),
-  });
+  const existingActive = await findRunningTimer(auth.companyId, auth.userId);
   if (existingActive) {
     throw new ApiError(409, "You already have an active time entry", { activeId: existingActive.id });
   }
@@ -124,66 +157,83 @@ const startTimer = async (auth, body, req) => {
     if (!offer) throw new ApiError(404, "Offer not found");
   }
 
-  const entry = await prisma.$transaction(async (tx) => {
-    const created = await tx.timeEntry.create({
-      data: {
+  try {
+    const entry = await prisma.$transaction(async (tx) => {
+      const created = await tx.timeEntry.create({
+        data: {
+          companyId: auth.companyId,
+          userId: auth.userId,
+          machineId,
+          taskId: body.taskId || null,
+          customerId: body.customerId || null,
+          offerId: body.offerId || null,
+          equipmentType: body.equipmentType || null,
+          description: body.description || "",
+          startTime: new Date(),
+          status: "active",
+          approvalStatus: "running",
+          payrollStatus: "not_eligible",
+          billingStatus: "not_billable",
+          source: "timer",
+        },
+        include: ENTRY_INCLUDE,
+      });
+
+      await recordAuditLog({
+        tx,
         companyId: auth.companyId,
-        userId: auth.userId,
-        machineId,
-        taskId: body.taskId || null,
-        customerId: body.customerId || null,
-        offerId: body.offerId || null,
-        equipmentType: body.equipmentType || null,
-        description: body.description || "",
-        startTime: new Date(),
-        status: "active",
-        source: "timer",
-      },
-      include: {
-        user: { select: { id: true, fullName: true, email: true } },
-        machine: { select: { id: true, name: true } },
-        task: { select: { id: true, title: true } },
-        parts: { where: { deletedAt: null } },
-      },
+        actorUserId: auth.userId,
+        action: "create",
+        entityType: "time_entry",
+        entityId: created.id,
+        machineId: created.machineId,
+        taskId: created.taskId,
+        details: { status: "active", approvalStatus: "running", source: "timer" },
+        ...auditCtx(req),
+      });
+
+      return created;
     });
 
-    await recordAuditLog({
-      tx,
-      companyId: auth.companyId,
-      actorUserId: auth.userId,
-      action: "create",
-      entityType: "time_entry",
-      entityId: created.id,
-      machineId: created.machineId,
-      taskId: created.taskId,
-      details: { status: "active", source: "timer" },
-      ...auditCtx(req),
-    });
-
-    return created;
-  });
-
-  return entry;
+    return serializeTimeEntry(entry);
+  } catch (err) {
+    if (isUniqueConflict(err)) {
+      const raced = await findRunningTimer(auth.companyId, auth.userId);
+      throw new ApiError(409, "You already have an active time entry", raced ? { activeId: raced.id } : undefined);
+    }
+    throw err;
+  }
 };
 
 const getActiveTimer = async (auth) => {
   assertTechnician(auth);
-  return prisma.timeEntry.findFirst({
-    where: tenantWhere(auth.companyId, { userId: auth.userId, status: "active" }),
-    include: {
-      user: { select: { id: true, fullName: true, email: true } },
-      machine: { select: { id: true, name: true } },
-      task: { select: { id: true, title: true } },
-      parts: { where: { deletedAt: null } },
-    },
+  const running = await prisma.timeEntry.findFirst({
+    where: tenantWhere(auth.companyId, { userId: auth.userId, ...RUNNING_WHERE }),
+    include: ENTRY_INCLUDE,
   });
+  if (running) return serializeTimeEntry(running);
+
+  // A stopped timer still uses legacy status "active" until it is submitted.
+  const stopped = await prisma.timeEntry.findFirst({
+    where: tenantWhere(auth.companyId, {
+      userId: auth.userId,
+      status: "active",
+      endTime: { not: null },
+      submittedAt: null,
+    }),
+    orderBy: { startTime: "desc" },
+    include: ENTRY_INCLUDE,
+  });
+  return serializeTimeEntry(stopped);
 };
 
 const stopTimer = async (auth, id, body, req) => {
   assertTechnician(auth);
   const entry = await loadEntry(auth.companyId, id);
   assertCanEditAsTechnician(auth, entry);
-  if (entry.status !== "active") throw new ApiError(409, "Only active entries can be stopped");
+  if (entry.approvalStatus !== "running" && !(entry.status === "active" && !entry.endTime)) {
+    throw new ApiError(409, "Only active entries can be stopped");
+  }
 
   const endTime = body.endTime ? new Date(body.endTime) : new Date();
   const breakMinutes = body.breakMinutes ?? entry.breakMinutes ?? 0;
@@ -194,8 +244,10 @@ const stopTimer = async (auth, id, body, req) => {
   );
 
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.timeEntry.update({
-      where: { id },
+    const row = await conditionalUpdate(tx, {
+      id,
+      companyId: auth.companyId,
+      where: { approvalStatus: "running" },
       data: {
         endTime,
         durationMinutes,
@@ -204,12 +256,10 @@ const stopTimer = async (auth, id, body, req) => {
         nonBillableMinutes,
         description: body.description ?? entry.description,
         technicianNotes: body.technicianNotes ?? entry.technicianNotes,
-      },
-      include: {
-        user: { select: { id: true, fullName: true, email: true } },
-        machine: { select: { id: true, name: true } },
-        task: { select: { id: true, title: true } },
-        parts: { where: { deletedAt: null } },
+        // Design: running → draft. Legacy status stays "active" so existing
+        // reminder rules and the machine-page reload path keep working.
+        approvalStatus: "draft",
+        status: "active",
       },
     });
 
@@ -222,7 +272,7 @@ const stopTimer = async (auth, id, body, req) => {
       entityId: id,
       machineId: row.machineId,
       taskId: row.taskId,
-      details: { action: "stop", durationMinutes, endTime: endTime.toISOString() },
+      details: { action: "stop", durationMinutes, endTime: endTime.toISOString(), from: "running", to: "draft" },
       ...auditCtx(req),
     });
 
@@ -231,19 +281,26 @@ const stopTimer = async (auth, id, body, req) => {
     return row;
   });
 
-  return updated;
+  return serializeTimeEntry(updated);
 };
 
 const submitTimeEntry = async (auth, id, req) => {
   assertTechnician(auth);
   const entry = await loadEntry(auth.companyId, id);
-  assertCanEditAsTechnician(auth, entry);
 
-  if (!["draft", "active", "correction_requested", "submitted"].includes(entry.status)) {
-    throw new ApiError(409, `Cannot submit from status ${entry.status}`);
+  const alreadySubmitted = entry.approvalStatus === "submitted" || entry.status === "submitted";
+  if (!alreadySubmitted) {
+    assertCanEditAsTechnician(auth, entry);
+  } else if (entry.userId !== auth.userId) {
+    throw new ApiError(403, "Not your time entry");
   }
 
-  if (!entry.endTime && entry.status !== "submitted") {
+  if (!["draft", "running", "correction_requested", "submitted"].includes(entry.approvalStatus) &&
+      !["draft", "active", "correction_requested", "submitted"].includes(entry.status)) {
+    throw new ApiError(409, `Cannot submit from status ${entry.approvalStatus || entry.status}`);
+  }
+
+  if (!entry.endTime && !alreadySubmitted) {
     throw new ApiError(400, "Stop the timer before submitting");
   }
 
@@ -260,76 +317,82 @@ const submitTimeEntry = async (auth, id, req) => {
     entry.billableMinutes ?? durationMinutes
   );
 
-  const fromStatus = entry.status;
+  const fromStatus = alreadySubmitted ? "submitted" : entry.approvalStatus || entry.status;
 
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.timeEntry.update({
-      where: { id },
-      data: {
-        status: "submitted",
-        submittedAt: new Date(),
-        durationMinutes,
-        billableMinutes,
-        nonBillableMinutes,
-      },
-      include: {
-        user: { select: { id: true, fullName: true, email: true } },
-        machine: { select: { id: true, name: true } },
-        task: { select: { id: true, title: true } },
-        parts: { where: { deletedAt: null } },
-      },
-    });
+    const row = alreadySubmitted
+      ? await tx.timeEntry.findFirst({
+          where: tenantWhere(auth.companyId, { id }),
+          include: ENTRY_INCLUDE,
+        })
+      : await conditionalUpdate(tx, {
+          id,
+          companyId: auth.companyId,
+          where: { approvalStatus: { in: ["draft", "correction_requested"] } },
+          data: {
+            status: "submitted",
+            approvalStatus: "submitted",
+            submittedAt: new Date(),
+            durationMinutes,
+            billableMinutes,
+            nonBillableMinutes,
+          },
+        });
 
-    await recordAuditLog({
-      tx,
-      companyId: auth.companyId,
-      actorUserId: auth.userId,
-      action: "submit",
-      entityType: "time_entry",
-      entityId: id,
-      machineId: row.machineId,
-      taskId: row.taskId,
-      details: { from: fromStatus, to: "submitted", durationMinutes },
-      ...auditCtx(req),
-    });
+    if (!alreadySubmitted) {
+      await recordAuditLog({
+        tx,
+        companyId: auth.companyId,
+        actorUserId: auth.userId,
+        action: "submit",
+        entityType: "time_entry",
+        entityId: id,
+        machineId: row.machineId,
+        taskId: row.taskId,
+        details: { from: fromStatus, to: "submitted", durationMinutes },
+        ...auditCtx(req),
+      });
 
-    await resolveForEntry(tx, row);
+      await resolveForEntry(tx, row);
+    }
 
     return row;
   });
 
-  // Only notify on transition into submitted (not duplicate submit calls).
   if (fromStatus !== "submitted") {
     await notifyTimeEntrySubmitted(updated, auth, req);
   }
 
-  return updated;
+  return serializeTimeEntry(updated);
 };
 
 const approveTimeEntry = async (auth, id, body, req) => {
   assertLeader(auth);
   const entry = await loadEntry(auth.companyId, id);
-  if (entry.status !== "submitted") throw new ApiError(409, "Only submitted entries can be approved");
+  if (entry.approvalStatus !== "submitted" && entry.status !== "submitted") {
+    throw new ApiError(409, "Only submitted entries can be approved");
+  }
   if (entry.userId === auth.userId && !isAdmin(auth)) {
     throw new ApiError(403, "You cannot approve your own time entry");
   }
 
+  const finance = approvedFinance(entry.billableMinutes);
+
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.timeEntry.update({
-      where: { id },
+    const row = await conditionalUpdate(tx, {
+      id,
+      companyId: auth.companyId,
+      where: { approvalStatus: "submitted" },
       data: {
         status: "approved",
+        approvalStatus: "approved",
+        payrollStatus: finance.payrollStatus,
+        billingStatus: finance.billingStatus,
         approvedByUserId: auth.userId,
         approvedAt: new Date(),
         leaderNotes: body.leaderNotes ?? entry.leaderNotes,
         hourlyRateInternal: entry.hourlyRateInternal ?? 0,
         hourlyRateCustomer: entry.hourlyRateCustomer ?? null,
-      },
-      include: {
-        user: { select: { id: true, fullName: true, email: true } },
-        machine: { select: { id: true, name: true } },
-        task: { select: { id: true, title: true } },
-        parts: { where: { deletedAt: null } },
       },
     });
 
@@ -342,7 +405,7 @@ const approveTimeEntry = async (auth, id, body, req) => {
       entityId: id,
       machineId: row.machineId,
       taskId: row.taskId,
-      details: { from: "submitted", to: "approved" },
+      details: { from: "submitted", to: "approved", payrollStatus: row.payrollStatus, billingStatus: row.billingStatus },
       ...auditCtx(req),
     });
 
@@ -351,31 +414,32 @@ const approveTimeEntry = async (auth, id, body, req) => {
     return row;
   });
 
-  return updated;
+  return serializeTimeEntry(updated);
 };
 
 const rejectTimeEntry = async (auth, id, body, req) => {
   assertLeader(auth);
   const entry = await loadEntry(auth.companyId, id);
-  if (entry.status !== "submitted") throw new ApiError(409, "Only submitted entries can be rejected");
+  if (entry.approvalStatus !== "submitted" && entry.status !== "submitted") {
+    throw new ApiError(409, "Only submitted entries can be rejected");
+  }
   if (entry.userId === auth.userId && !isAdmin(auth)) {
     throw new ApiError(403, "You cannot reject your own time entry");
   }
 
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.timeEntry.update({
-      where: { id },
+    const row = await conditionalUpdate(tx, {
+      id,
+      companyId: auth.companyId,
+      where: { approvalStatus: "submitted" },
       data: {
         status: "rejected",
+        approvalStatus: "rejected",
+        payrollStatus: "not_eligible",
+        billingStatus: "not_billable",
         rejectedByUserId: auth.userId,
         rejectedAt: new Date(),
         leaderNotes: body.leaderNotes,
-      },
-      include: {
-        user: { select: { id: true, fullName: true, email: true } },
-        machine: { select: { id: true, name: true } },
-        task: { select: { id: true, title: true } },
-        parts: { where: { deletedAt: null } },
       },
     });
 
@@ -397,32 +461,29 @@ const rejectTimeEntry = async (auth, id, body, req) => {
     return row;
   });
 
-  return updated;
+  return serializeTimeEntry(updated);
 };
 
 const requestCorrection = async (auth, id, body, req) => {
   assertLeader(auth);
   const entry = await loadEntry(auth.companyId, id);
-  if (entry.status !== "submitted") {
+  if (entry.approvalStatus !== "submitted" && entry.status !== "submitted") {
     throw new ApiError(409, "Only submitted entries can be sent back for correction");
   }
 
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.timeEntry.update({
-      where: { id },
+    const row = await conditionalUpdate(tx, {
+      id,
+      companyId: auth.companyId,
+      where: { approvalStatus: "submitted" },
       data: {
         status: "correction_requested",
+        approvalStatus: "correction_requested",
         leaderNotes: body.leaderNotes,
         approvedByUserId: null,
         approvedAt: null,
         rejectedByUserId: null,
         rejectedAt: null,
-      },
-      include: {
-        user: { select: { id: true, fullName: true, email: true } },
-        machine: { select: { id: true, name: true } },
-        task: { select: { id: true, title: true } },
-        parts: { where: { deletedAt: null } },
       },
     });
 
@@ -444,7 +505,7 @@ const requestCorrection = async (auth, id, body, req) => {
     return row;
   });
 
-  return updated;
+  return serializeTimeEntry(updated);
 };
 
 const patchTimeEntry = async (auth, id, body, req) => {
@@ -486,15 +547,11 @@ const patchTimeEntry = async (auth, id, body, req) => {
   }
 
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.timeEntry.update({
-      where: { id },
+    const row = await conditionalUpdate(tx, {
+      id,
+      companyId: auth.companyId,
+      where: { approvalStatus: { in: ["draft", "running", "correction_requested"] } },
       data,
-      include: {
-        user: { select: { id: true, fullName: true, email: true } },
-        machine: { select: { id: true, name: true } },
-        task: { select: { id: true, title: true } },
-        parts: { where: { deletedAt: null } },
-      },
     });
 
     await recordAuditLog({
@@ -515,7 +572,7 @@ const patchTimeEntry = async (auth, id, body, req) => {
     return row;
   });
 
-  return updated;
+  return serializeTimeEntry(updated);
 };
 
 const adminOverride = async (auth, id, body, req) => {
@@ -529,7 +586,38 @@ const adminOverride = async (auth, id, body, req) => {
   if (body.breakMinutes !== undefined) data.breakMinutes = body.breakMinutes;
   if (body.billableMinutes !== undefined) data.billableMinutes = body.billableMinutes;
   if (body.durationMinutes !== undefined) data.durationMinutes = body.durationMinutes;
-  if (body.status !== undefined) data.status = body.status;
+  if (body.status !== undefined) {
+    const mapped = fieldsFromLegacyStatus(body.status, { endTime: entry.endTime, archivedAt: entry.archivedAt });
+    data.status = mapped.status;
+    data.approvalStatus = mapped.approvalStatus;
+    if (body.status === "invoiced") {
+      data.approvalStatus = "approved";
+      data.billingStatus = "billed";
+      // Payroll stays independent: an invoiced entry can still be payable.
+      data.payrollStatus = entry.approvalStatus === "approved" ? entry.payrollStatus : "eligible";
+      data.status = entry.payrollStatus === "exported" ? "invoiced" : "invoiced";
+    } else if (body.status === "exported_to_payroll") {
+      data.approvalStatus = "approved";
+      data.payrollStatus = "exported";
+      data.billingStatus = entry.approvalStatus === "approved" ? entry.billingStatus : "not_billable";
+    } else if (body.status === "approved") {
+      const finance = approvedFinance(data.billableMinutes ?? entry.billableMinutes);
+      data.payrollStatus = entry.payrollStatus === "exported" ? "exported" : finance.payrollStatus;
+      data.billingStatus = ["billed", "partially_billed"].includes(entry.billingStatus)
+        ? entry.billingStatus
+        : finance.billingStatus;
+    } else if (body.status === "archived") {
+      data.archivedAt = entry.archivedAt || new Date();
+      data.archivedByUserId = auth.userId;
+      data.approvalStatus = entry.approvalStatus === "running" ? "draft" : entry.approvalStatus;
+      data.payrollStatus = entry.payrollStatus;
+      data.billingStatus = entry.billingStatus;
+    } else {
+      data.payrollStatus = mapped.payrollStatus;
+      data.billingStatus = mapped.billingStatus;
+      data.archivedAt = mapped.archivedAt;
+    }
+  }
 
   if (body.billableMinutes !== undefined && (data.durationMinutes ?? entry.durationMinutes) != null) {
     const duration = data.durationMinutes ?? entry.durationMinutes;
@@ -539,15 +627,11 @@ const adminOverride = async (auth, id, body, req) => {
   }
 
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.timeEntry.update({
-      where: { id },
+    const row = await conditionalUpdate(tx, {
+      id,
+      companyId: auth.companyId,
+      where: {},
       data,
-      include: {
-        user: { select: { id: true, fullName: true, email: true } },
-        machine: { select: { id: true, name: true } },
-        task: { select: { id: true, title: true } },
-        parts: { where: { deletedAt: null } },
-      },
     });
 
     await recordAuditLog({
@@ -574,27 +658,33 @@ const adminOverride = async (auth, id, body, req) => {
     return row;
   });
 
-  return updated;
+  return serializeTimeEntry(updated);
 };
 
 const getApprovalQueue = async (auth) => {
   assertLeader(auth);
-  return prisma.timeEntry.findMany({
-    where: tenantWhere(auth.companyId, { status: "submitted" }),
+  const rows = await prisma.timeEntry.findMany({
+    where: tenantWhere(auth.companyId, { approvalStatus: "submitted", archivedAt: null }),
     orderBy: { submittedAt: "asc" },
-    include: {
-      user: { select: { id: true, fullName: true, email: true } },
-      machine: { select: { id: true, name: true } },
-      task: { select: { id: true, title: true } },
-      parts: { where: { deletedAt: null } },
-    },
+    include: ENTRY_INCLUDE,
   });
+  return serializeTimeEntries(rows);
 };
 
 const getTimeEntry = async (auth, id) => {
   const entry = await loadEntry(auth.companyId, id);
   assertOwnOrLeader(auth, entry);
-  return entry;
+  return serializeTimeEntry(entry);
+};
+
+const historyWhere = (auth, extra, includeArchived) => {
+  const scope = canReadAllTimeEntries(auth) ? {} : { userId: auth.userId };
+  const archivedFilter = includeArchived ? {} : { archivedAt: null, status: { not: "archived" } };
+  return tenantWhere(auth.companyId, {
+    ...extra,
+    ...archivedFilter,
+    ...scope,
+  });
 };
 
 const listHistoryForMachine = async (auth, machineId, { includeArchived = false }) => {
@@ -604,23 +694,12 @@ const listHistoryForMachine = async (auth, machineId, { includeArchived = false 
   });
   if (!machine) throw new ApiError(404, "Machine not found");
 
-  const statusFilter = includeArchived ? {} : { status: { not: "archived" } };
-  const scope = canReadAllTimeEntries(auth) ? {} : { userId: auth.userId };
-
-  return prisma.timeEntry.findMany({
-    where: tenantWhere(auth.companyId, {
-      machineId,
-      ...statusFilter,
-      ...scope,
-    }),
+  const rows = await prisma.timeEntry.findMany({
+    where: historyWhere(auth, { machineId }, includeArchived),
     orderBy: { startTime: "desc" },
-    include: {
-      user: { select: { id: true, fullName: true, email: true } },
-      machine: { select: { id: true, name: true } },
-      task: { select: { id: true, title: true } },
-      parts: { where: { deletedAt: null } },
-    },
+    include: ENTRY_INCLUDE,
   });
+  return serializeTimeEntries(rows);
 };
 
 const listHistoryForTask = async (auth, taskId, { includeArchived = false }) => {
@@ -630,23 +709,12 @@ const listHistoryForTask = async (auth, taskId, { includeArchived = false }) => 
   });
   if (!task) throw new ApiError(404, "Task not found");
 
-  const statusFilter = includeArchived ? {} : { status: { not: "archived" } };
-  const scope = canReadAllTimeEntries(auth) ? {} : { userId: auth.userId };
-
-  return prisma.timeEntry.findMany({
-    where: tenantWhere(auth.companyId, {
-      taskId,
-      ...statusFilter,
-      ...scope,
-    }),
+  const rows = await prisma.timeEntry.findMany({
+    where: historyWhere(auth, { taskId }, includeArchived),
     orderBy: { startTime: "desc" },
-    include: {
-      user: { select: { id: true, fullName: true, email: true } },
-      machine: { select: { id: true, name: true } },
-      task: { select: { id: true, title: true } },
-      parts: { where: { deletedAt: null } },
-    },
+    include: ENTRY_INCLUDE,
   });
+  return serializeTimeEntries(rows);
 };
 
 module.exports = {

@@ -11,7 +11,7 @@ const isTechnician = (auth) =>
   auth?.roles?.some((r) => TECHNICIAN_ROLES.has(r)) ||
   auth?.permissions?.includes("time:create");
 
-const TECHNICIAN_EDITABLE_STATUSES = new Set(["draft", "active", "correction_requested", "submitted"]);
+const TECHNICIAN_EDITABLE_STATUSES = new Set(["draft", "active", "running", "correction_requested"]);
 
 module.exports = {
   TECHNICIAN_ROLES,
