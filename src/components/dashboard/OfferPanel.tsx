@@ -417,7 +417,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     return Array.from(names).sort();
   }, [offers, invoices]);
 
-  const createInvoiceFromOffer = (offer: Offer) => {
+  const createInvoiceFromOffer = async (offer: Offer) => {
     const migrated = migrateOffer(offer);
     const items: InvoiceItem[] = [];
     (migrated.items || []).forEach((item, i) => {
@@ -447,7 +447,7 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     const total = subtotal;
     const dueDate = new Date();
     dueDate.setDate(dueDate.getDate() + 14);
-    const inv = addInvoice({
+    const inv = await addInvoice({
       customerId: 'default',
       customerName: offer.customerName,
       date: new Date().toISOString(),

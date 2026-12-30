@@ -59,7 +59,7 @@ export const generateInvoicePdf = (invoice: Invoice): void => {
   doc.text('Net 14', pageWidth - 12, 27, { align: 'right' });
   doc.text(dmy(invoice.dueDate), pageWidth - 12, 32, { align: 'right' });
   doc.text('Att:', pageWidth - 12, 37, { align: 'right' });
-  doc.text(invoice.id, pageWidth - 12, 42, { align: 'right' });
+  doc.text(invoice.invoiceNumber || invoice.id, pageWidth - 12, 42, { align: 'right' });
 
   doc.setFontSize(11);
   doc.text(invoice.customerName || 'Kunde', LEFT_X, 52);

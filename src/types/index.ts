@@ -41,6 +41,8 @@ export interface Capabilities {
   manageInventory?: boolean;
   consumeInventory?: boolean;
   readInventoryCost?: boolean;
+  readInvoices?: boolean;
+  manageInvoices?: boolean;
 }
 
 export interface Location {
@@ -332,6 +334,13 @@ export interface TimeEntry {
   archivedBy?: string;
   hourlyRateInternal?: number | null;
   hourlyRateCustomer?: number | null;
+  invoices?: Array<{
+    invoiceId: string;
+    invoiceNumber?: string | null;
+    status: string;
+    kind?: string;
+    releasedAt?: string | null;
+  }>;
 }
 
 export type TimeEntryPeriod = 'week' | 'biweekly' | 'month';
@@ -369,7 +378,7 @@ export interface Invoice {
   customerName: string;
   date: string;
   dueDate: string;
-  status: 'draft' | 'sent' | 'paid' | 'overdue';
+  status: 'draft' | 'pending_approval' | 'finalized' | 'sent' | 'paid' | 'overdue' | 'void';
   items: InvoiceItem[];
   subtotal: number;
   vat: number;
@@ -379,6 +388,10 @@ export interface Invoice {
   taskId?: string;
   machineId?: string;
   createdAt: string;
+  invoiceNumber?: string | null;
+  kind?: 'invoice' | 'credit_note';
+  creditsInvoiceId?: string | null;
+  reviewNote?: string | null;
 }
 
 export interface InvoiceItem {
@@ -390,6 +403,14 @@ export interface InvoiceItem {
   totalPrice: number;
   timeEntryId?: string;
   partId?: string;
+  billableItemId?: string;
+  source?: {
+    sourceType?: string;
+    sourceId?: string;
+    timeEntryId?: string | null;
+    stockMovementId?: string | null;
+    timeEntryPartId?: string | null;
+  } | null;
 }
 
 export interface PayrollEntry {

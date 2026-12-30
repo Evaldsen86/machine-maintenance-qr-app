@@ -304,9 +304,9 @@ export const useInventory = () => {
     async (inventoryPartId: string, amount: number, sale?: InventorySaleMeta) => {
       if (amount <= 0) return;
       if (apiMode) {
-        await api(`/inventory/${inventoryPartId}/consume`, 'POST', { quantity: amount, sale });
+        const consumed = await api<{ saleLine?: { id: string } | null }>(`/inventory/${inventoryPartId}/consume`, 'POST', { quantity: amount, sale });
         await reloadFromApi();
-        return;
+        return consumed.saleLine?.id;
       }
       if (useIndexedDb) {
         const part = await invDb.getPartById(inventoryPartId);

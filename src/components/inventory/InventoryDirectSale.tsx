@@ -9,11 +9,13 @@ import { InventoryPart } from '@/types';
 import { addDays, toDateInputValue } from '@/utils/dateUtils';
 import { formatCurrency } from '@/utils/currencyUtils';
 import { useInvoices } from '@/hooks/useInvoices';
+import { isApiConfigured } from '@/lib/apiClient';
+import { api } from '@/lib/publicQr';
 import { ReceiptText } from 'lucide-react';
 
 interface InventoryDirectSaleProps {
   parts: InventoryPart[];
-  onSellPart: (part: InventoryPart, quantity: number, unitSalePrice: number) => Promise<void>;
+  onSellPart: (part: InventoryPart, quantity: number, unitSalePrice: number) => Promise<string | void>;
 }
 
 const InventoryDirectSale: React.FC<InventoryDirectSaleProps> = ({ parts, onSellPart }) => {
@@ -97,12 +99,21 @@ const InventoryDirectSale: React.FC<InventoryDirectSaleProps> = ({ parts, onSell
 
     setSaving(true);
     try {
-      await onSellPart(selectedPart, quantity, unitSalePrice);
+      const saleLineId = await onSellPart(selectedPart, quantity, unitSalePrice);
 
       let invoiceId: string | undefined;
       if (createInvoice) {
         const parsedDueDate = new Date(dueDate);
-        const invoice = addInvoice({
+        if (isApiConfigured() && saleLineId) {
+          const invoice = await api<{ id: string }>('/invoices/from-sale', 'POST', {
+            saleLineId,
+            customerName: customerName.trim(),
+            notes: notes.trim() || undefined,
+            dueDate: Number.isNaN(parsedDueDate.getTime()) ? undefined : toDateInputValue(parsedDueDate),
+          });
+          invoiceId = invoice.id;
+        } else {
+        const invoice = await addInvoice({
           customerId: `direct-${Date.now()}`,
           customerName: customerName.trim(),
           date: new Date().toISOString(),
@@ -127,6 +138,7 @@ const InventoryDirectSale: React.FC<InventoryDirectSaleProps> = ({ parts, onSell
           notes: notes.trim() || undefined,
         });
         invoiceId = invoice.id;
+        }
       }
 
       toast({

@@ -469,9 +469,9 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
     });
   };
 
-  const generateInvoice = (invoice: Invoice) => {
+  const generateInvoice = async (invoice: Invoice) => {
     if (refuseUnsavedApiTaskWrite()) return;
-    const saved = addInvoice({
+    const saved = await addInvoice({
       ...invoice,
       taskId: task.id,
       offerId: task.offerId,

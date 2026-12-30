@@ -17,6 +17,7 @@ const isWarehouse = (auth) => Boolean(auth?.roles?.includes("lagermand"));
 const canManageInventory = (auth) => Boolean(isAdmin(auth) || isLeader(auth) || isFinance(auth) || isWarehouse(auth));
 const canReadInventory = (auth) => Boolean(canManageInventory(auth) || isTechnician(auth));
 const canReadInventoryCost = (auth) => Boolean(isAdmin(auth) || isFinance(auth) || isLeader(auth) || isWarehouse(auth));
+const canAccessInvoices = (auth) => Boolean(isAdmin(auth) || isLeader(auth) || isWarehouse(auth));
 
 const capabilitiesFor = (auth) => ({
   readMachines: canReadMachines(auth) || canManagePublicQr(auth),
@@ -41,6 +42,8 @@ const capabilitiesFor = (auth) => ({
   manageInventory: canManageInventory(auth),
   consumeInventory: canReadInventory(auth),
   readInventoryCost: canReadInventoryCost(auth),
+  readInvoices: canAccessInvoices(auth),
+  manageInvoices: canAccessInvoices(auth),
 });
 
 module.exports = { PERMISSIONS, capabilitiesFor, isFinance };

@@ -1,0 +1,323 @@
+const request = require("supertest");
+const crypto = require("crypto");
+
+const RUN_DB_TESTS =
+  process.env.RUN_PHASE6A_DB_TESTS === "true" && Boolean(process.env.DATABASE_URL) && Boolean(process.env.JWT_SECRET);
+const describeDb = RUN_DB_TESTS ? describe : describe.skip;
+
+describeDb("Invoice API (integration)", () => {
+  let app;
+  let prisma;
+  let sign;
+  let A;
+  let B;
+  const companies = [];
+
+  const api = (method, path, token) => request(app)[method](`/api/v1${path}`).set("Authorization", `Bearer ${token}`);
+
+  const addUser = async (companyId, role, extra = {}) => {
+    const user = await prisma.user.create({
+      data: {
+        companyId,
+        email: `${crypto.randomUUID()}@example.test`,
+        fullName: extra.fullName || "Test User",
+        passwordHash: "x",
+        isCompanyAdmin: Boolean(extra.isCompanyAdmin),
+      },
+    });
+    if (role) {
+      await prisma.userRole.create({ data: { companyId, userId: user.id, roleId: role.id } });
+    }
+    return { ...user, jwt: await sign(user) };
+  };
+
+  const tenant = async (label) => {
+    const company = await prisma.company.create({
+      data: { name: `Invoice ${label}`, slug: `invoice-${crypto.randomUUID()}`, timezone: "UTC" },
+    });
+    companies.push(company.id);
+    const leaderRole = await prisma.role.create({ data: { companyId: company.id, code: "leader", name: "leader" } });
+    const financeRole = await prisma.role.create({ data: { companyId: company.id, code: "finance", name: "finance" } });
+    const techRole = await prisma.role.create({ data: { companyId: company.id, code: "technician", name: "technician" } });
+    const warehouseRole = await prisma.role.create({ data: { companyId: company.id, code: "lagermand", name: "lagermand" } });
+    const admin = await addUser(company.id, null, { isCompanyAdmin: true, fullName: `Admin ${label}` });
+    const leader = await addUser(company.id, leaderRole, { fullName: `Leader ${label}` });
+    const finance = await addUser(company.id, financeRole, { fullName: `Finance ${label}` });
+    const tech = await addUser(company.id, techRole, { fullName: `Tech ${label}` });
+    const warehouse = await addUser(company.id, warehouseRole, { fullName: `Warehouse ${label}` });
+    const customer = await prisma.customer.create({
+      data: { companyId: company.id, name: `Fiktiv kunde ${label}` },
+    });
+    return { company, admin, leader, finance, tech, warehouse, customer };
+  };
+
+  const approvedEntry = async (tenantRow, extra = {}) => {
+    const start = extra.startTime || new Date("2026-06-15T08:00:00.000Z");
+    const minutes = extra.durationMinutes ?? 90;
+    return prisma.timeEntry.create({
+      data: {
+        companyId: tenantRow.company.id,
+        userId: extra.userId || tenantRow.tech.id,
+        customerId: extra.customerId || tenantRow.customer.id,
+        startTime: start,
+        endTime: extra.endTime || new Date(start.getTime() + minutes * 60000),
+        durationMinutes: minutes,
+        billableMinutes: extra.billableMinutes ?? minutes,
+        nonBillableMinutes: 0,
+        hourlyRateInternal: extra.hourlyRateInternal ?? 245,
+        hourlyRateCustomer: extra.hourlyRateCustomer ?? 800,
+        status: extra.status || "approved",
+        approvalStatus: "approved",
+        payrollStatus: extra.payrollStatus || "eligible",
+        billingStatus: extra.billingStatus || "unbilled",
+        approvedAt: new Date("2026-06-15T12:00:00.000Z"),
+        description: extra.description || "Fiktiv godkendt tid",
+      },
+    });
+  };
+
+  const uninvoicedFor = async (token, timeEntryId) => {
+    const res = await api("get", "/billing/uninvoiced", token);
+    expect(res.status).toBe(200);
+    return res.body.data.find((row) => row.source?.timeEntryId === timeEntryId || row.source?.sourceId === timeEntryId);
+  };
+
+  beforeAll(async () => {
+    ({ app } = require("../src/app"));
+    ({ prisma } = require("../src/lib/prisma"));
+    ({ issueTestAccessToken: sign } = require("./support/issueToken"));
+    A = await tenant("A");
+    B = await tenant("B");
+  });
+
+  afterAll(async () => {
+    if (!prisma) return;
+    if (companies.length) {
+      const where = { companyId: { in: companies } };
+      await prisma.$executeRawUnsafe('ALTER TABLE invoices DISABLE TRIGGER invoices_immutable');
+      await prisma.$executeRawUnsafe('ALTER TABLE invoice_lines DISABLE TRIGGER invoice_lines_immutable');
+      await prisma.$executeRawUnsafe('ALTER TABLE payroll_export_lines DISABLE TRIGGER payroll_export_lines_immutable');
+      await prisma.$executeRawUnsafe('ALTER TABLE payroll_exports DISABLE TRIGGER payroll_exports_immutable');
+      await prisma.$executeRawUnsafe('ALTER TABLE stock_movements DISABLE TRIGGER stock_movements_append_only');
+      try {
+        for (const model of [
+          "auditLog",
+          "authRefreshToken",
+          "authSession",
+          "billingAllocation",
+          "invoiceLine",
+          "billableItem",
+          "invoiceTimeLine",
+          "invoice",
+          "payrollExportLine",
+          "payrollExport",
+          "payrollPeriod",
+          "inventorySaleLine",
+          "stockMovement",
+          "timeEntryPart",
+          "timeEntry",
+          "inventoryPart",
+          "numberSequence",
+          "customer",
+          "userRole",
+          "role",
+          "user",
+        ]) {
+          await prisma[model].deleteMany({ where });
+        }
+        await prisma.company.deleteMany({ where: { id: { in: companies } } });
+      } finally {
+        await prisma.$executeRawUnsafe('ALTER TABLE invoices ENABLE TRIGGER invoices_immutable');
+        await prisma.$executeRawUnsafe('ALTER TABLE invoice_lines ENABLE TRIGGER invoice_lines_immutable');
+        await prisma.$executeRawUnsafe('ALTER TABLE payroll_export_lines ENABLE TRIGGER payroll_export_lines_immutable');
+        await prisma.$executeRawUnsafe('ALTER TABLE payroll_exports ENABLE TRIGGER payroll_exports_immutable');
+        await prisma.$executeRawUnsafe('ALTER TABLE stock_movements ENABLE TRIGGER stock_movements_append_only');
+      }
+    }
+    await prisma.$disconnect();
+  });
+
+  test("each invoice line links to its source and the same source cannot be billed twice", async () => {
+    const entry = await approvedEntry(A, { description: "Fiktiv fakturerbar tid" });
+    const item = await uninvoicedFor(A.admin.jwt, entry.id);
+    expect(item).toBeTruthy();
+    expect(item.source.sourceId).toBe(entry.id);
+
+    const draft = await api("post", "/invoices/drafts", A.leader.jwt).send({ billableItemIds: [item.id] });
+    expect(draft.status).toBe(201);
+    expect(draft.body.data.status).toBe("draft");
+    expect(draft.body.data.invoiceNumber).toBeFalsy();
+    expect(draft.body.data.items).toHaveLength(1);
+    expect(draft.body.data.items[0].timeEntryId).toBe(entry.id);
+    expect(draft.body.data.items[0].source.sourceId).toBe(entry.id);
+    expect(Number(draft.body.data.total)).toBe(1200);
+
+    const again = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    expect(again.status).toBe(409);
+
+    const source = await api("get", `/billing/sources/time/${entry.id}`, A.admin.jwt);
+    expect(source.status).toBe(200);
+    expect(source.body.data.invoices.map((row) => row.invoiceId)).toContain(draft.body.data.id);
+
+    const trace = await api("get", `/invoices/${draft.body.data.id}/trace`, A.admin.jwt);
+    expect(trace.status).toBe(200);
+    expect(trace.body.data.sources[0].sourceId).toBe(entry.id);
+  });
+
+  test("a finalized invoice cannot be edited and gets a number", async () => {
+    const entry = await approvedEntry(A, { description: "Fiktiv tid til færdiggørelse", durationMinutes: 60, billableMinutes: 60 });
+    const item = await uninvoicedFor(A.admin.jwt, entry.id);
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    expect(draft.status).toBe(201);
+
+    const finalized = await api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalized.status).toBe(200);
+    expect(finalized.body.data.status).toBe("finalized");
+    expect(finalized.body.data.invoiceNumber).toMatch(/^F-/);
+
+    const patch = await api("patch", `/invoices/${draft.body.data.id}`, A.admin.jwt).send({ notes: "må ikke ændres" });
+    expect(patch.status).toBe(409);
+
+    await expect(
+      prisma.invoice.update({
+        where: { id: draft.body.data.id },
+        data: { notes: "direkte rettelse" },
+      })
+    ).rejects.toThrow(/immutable/i);
+
+    const stored = await prisma.timeEntry.findFirst({ where: { id: entry.id } });
+    expect(stored.billingStatus).toBe("billed");
+    expect(stored.payrollStatus).toBe("eligible");
+
+    const leftover = await uninvoicedFor(A.admin.jwt, entry.id);
+    expect(leftover).toBeFalsy();
+  });
+
+  test("invoicing does not change payroll status and payroll export leaves billing status unchanged", async () => {
+    const entry = await approvedEntry(A, { description: "Fiktiv tid løn og faktura", durationMinutes: 30, billableMinutes: 30 });
+    const item = await uninvoicedFor(A.admin.jwt, entry.id);
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    await api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+
+    const afterInvoice = await prisma.timeEntry.findFirst({ where: { id: entry.id } });
+    expect(afterInvoice.payrollStatus).toBe("eligible");
+    expect(afterInvoice.billingStatus).toBe("billed");
+
+    const period = await api("post", "/payroll-periods", A.finance.jwt).send({
+      periodStart: "2026-06-01",
+      periodEnd: "2026-06-30",
+    });
+    expect(period.status).toBe(201);
+    const exportDraft = await api("post", "/payroll-exports", A.finance.jwt).send({ payrollPeriodId: period.body.data.id });
+    expect(exportDraft.status).toBe(201);
+    const added = await api("post", `/payroll-exports/${exportDraft.body.data.id}/lines`, A.finance.jwt).send({
+      timeEntryIds: [entry.id],
+    });
+    expect(added.status).toBe(200);
+    const finalizedExport = await api("post", `/payroll-exports/${exportDraft.body.data.id}/finalize`, A.finance.jwt).send({});
+    expect(finalizedExport.status).toBe(200);
+
+    const afterPayroll = await prisma.timeEntry.findFirst({ where: { id: entry.id } });
+    expect(afterPayroll.payrollStatus).toBe("exported");
+    expect(afterPayroll.billingStatus).toBe("billed");
+  });
+
+  test("another company cannot read or write invoices and technicians are denied", async () => {
+    const entry = await approvedEntry(A, { description: "Fiktiv tenant tid", durationMinutes: 15, billableMinutes: 15 });
+    const item = await uninvoicedFor(A.admin.jwt, entry.id);
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    expect(draft.status).toBe(201);
+
+    const otherGet = await api("get", `/invoices/${draft.body.data.id}`, B.admin.jwt);
+    expect(otherGet.status).toBe(404);
+    const otherFinalize = await api("post", `/invoices/${draft.body.data.id}/finalize`, B.admin.jwt).send({});
+    expect(otherFinalize.status).toBe(404);
+    const otherList = await api("get", "/invoices", B.admin.jwt);
+    expect(otherList.status).toBe(200);
+    expect(otherList.body.data.map((row) => row.id)).not.toContain(draft.body.data.id);
+
+    const techList = await api("get", "/invoices", A.tech.jwt);
+    expect(techList.status).toBe(403);
+    const financeList = await api("get", "/invoices", A.finance.jwt);
+    expect(financeList.status).toBe(403);
+  });
+
+  test("cost amounts stay hidden from invoice roles that cannot already see them", async () => {
+    const entry = await approvedEntry(A, {
+      description: "Fiktiv tid med kostpris",
+      durationMinutes: 20,
+      billableMinutes: 20,
+      hourlyRateInternal: 245,
+    });
+    const item = await uninvoicedFor(A.leader.jwt, entry.id);
+    expect(item.unitCost).toBeUndefined();
+    const adminItem = await uninvoicedFor(A.admin.jwt, entry.id);
+    expect(adminItem.unitCost).toBe(245);
+
+    const draft = await api("post", "/invoices/drafts", A.leader.jwt).send({ billableItemIds: [item.id] });
+    expect(draft.status).toBe(201);
+    expect(draft.body.data.items[0].unitCost).toBeUndefined();
+    const adminDraft = await api("get", `/invoices/${draft.body.data.id}`, A.admin.jwt);
+    expect(adminDraft.body.data.items[0].unitCost).toBe(245);
+  });
+
+  test("a stock movement cannot be billed twice", async () => {
+    const created = await api("post", "/inventory", A.warehouse.jwt).send({
+      name: "Fiktiv fakturadel",
+      partNumber: `INV-${crypto.randomUUID().slice(0, 8)}`,
+      quantity: 5,
+      unitPrice: 100,
+      purchasePrice: 40,
+    });
+    expect(created.status).toBe(201);
+    const consumed = await api("post", `/inventory/${created.body.data.id}/consume`, A.warehouse.jwt).send({
+      quantity: 1,
+      sale: { unitSalePrice: 100, partName: "Fiktiv fakturadel", partNumber: created.body.data.partNumber, source: "direct" },
+    });
+    expect(consumed.status).toBe(200);
+    const saleLineId = consumed.body.data.saleLine.id;
+
+    const draft = await api("post", "/invoices/from-sale", A.warehouse.jwt).send({
+      saleLineId,
+      customerId: A.customer.id,
+    });
+    expect(draft.status).toBe(201);
+    expect(draft.body.data.items[0].source.sourceType).toBe("material");
+    expect(draft.body.data.items[0].source.stockMovementId).toBeTruthy();
+
+    const again = await api("post", "/invoices/from-sale", A.admin.jwt).send({
+      saleLineId,
+      customerId: A.customer.id,
+    });
+    expect(again.status).toBe(409);
+
+    const source = await api("get", `/billing/sources/sale/${saleLineId}`, A.admin.jwt);
+    expect(source.status).toBe(200);
+    expect(source.body.data.invoices.map((row) => row.invoiceId)).toContain(draft.body.data.id);
+  });
+
+  test("a credit note is required to correct a finalized invoice", async () => {
+    const entry = await approvedEntry(A, { description: "Fiktiv tid til kreditnota", durationMinutes: 40, billableMinutes: 40 });
+    const item = await uninvoicedFor(A.admin.jwt, entry.id);
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [item.id] });
+    const finalized = await api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalized.status).toBe(200);
+
+    const credit = await api("post", `/invoices/${draft.body.data.id}/credit-notes`, A.admin.jwt).send({});
+    expect(credit.status).toBe(201);
+    expect(credit.body.data.kind).toBe("credit_note");
+    expect(credit.body.data.creditsInvoiceId).toBe(draft.body.data.id);
+    expect(credit.body.data.items[0].creditsInvoiceLineId).toBe(finalized.body.data.items[0].id);
+
+    const finalizedCredit = await api("post", `/invoices/${credit.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalizedCredit.status).toBe(200);
+    expect(finalizedCredit.body.data.invoiceNumber).toMatch(/^K-/);
+
+    const original = await api("get", `/invoices/${draft.body.data.id}`, A.admin.jwt);
+    expect(original.body.data.status).toBe("finalized");
+    expect(original.body.data.invoiceNumber).toBe(finalized.body.data.invoiceNumber);
+
+    const reopened = await uninvoicedFor(A.admin.jwt, entry.id);
+    expect(reopened).toBeTruthy();
+  });
+});

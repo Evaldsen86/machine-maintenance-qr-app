@@ -67,6 +67,7 @@ const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                   <div className="font-medium">{item.description || 'Uden beskrivelse'}</div>
                   <div className="text-xs text-muted-foreground">
                     {item.type === 'time' ? 'Tidsregistrering' : item.type === 'service' ? 'Arbejde' : 'Reservedel'}
+                    {item.timeEntryId ? ` · kilde ${item.timeEntryId}` : item.source?.sourceId ? ` · kilde ${item.source.sourceId}` : ''}
                   </div>
                 </div>
                 <div className="text-right">

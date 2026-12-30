@@ -301,7 +301,7 @@ const Inventory: React.FC = () => {
             <InventoryDirectSale
               parts={parts}
               onSellPart={async (part, soldQuantity, unitSalePrice) => {
-                await decreaseQuantity(part.id, soldQuantity, {
+                return decreaseQuantity(part.id, soldQuantity, {
                   unitSalePrice,
                   lineTotal: soldQuantity * unitSalePrice,
                   partName: part.name,

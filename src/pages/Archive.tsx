@@ -26,9 +26,12 @@ const offerStatusLabels: Record<string, string> = {
 
 const invoiceStatusLabels: Record<string, string> = {
   draft: 'Kladde',
+  pending_approval: 'Til gennemgang',
+  finalized: 'Færdiggjort',
   sent: 'Sendt',
   paid: 'Betalt',
   overdue: 'Forfaldet',
+  void: 'Annulleret',
 };
 
 const Archive: React.FC = () => {
@@ -68,6 +71,7 @@ const Archive: React.FC = () => {
     return invoices.filter(inv =>
       inv.customerName.toLowerCase().includes(q) ||
       inv.id.toLowerCase().includes(q) ||
+      (inv.invoiceNumber || '').toLowerCase().includes(q) ||
       formatDate(inv.date).toLowerCase().includes(q)
     );
   }, [invoices, q]);
