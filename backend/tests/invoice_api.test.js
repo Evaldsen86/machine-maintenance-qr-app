@@ -116,6 +116,8 @@ describeDb("Invoice API (integration)", () => {
           "stockMovement",
           "timeEntryPart",
           "timeEntry",
+          "rateCard",
+          "machine",
           "inventoryPart",
           "numberSequence",
           "customer",
@@ -531,5 +533,236 @@ describeDb("Invoice API (integration)", () => {
 
     const again = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [material.id] });
     expect(again.status).toBe(409);
+  });
+
+  test("edited part quantities bill the consumption movements that were actually written", async () => {
+    const created = await api("post", "/inventory", A.warehouse.jwt).send({
+      name: "Fiktiv redigeret reservedel",
+      partNumber: `EDIT-${crypto.randomUUID().slice(0, 8)}`,
+      quantity: 10,
+      unitPrice: 100,
+      purchasePrice: 40,
+    });
+    expect(created.status).toBe(201);
+    const machine = await prisma.machine.create({
+      data: {
+        companyId: A.company.id,
+        name: "Fiktiv fakturamaskine",
+        model: "Test",
+        serialNumber: `INV-${crypto.randomUUID().slice(0, 8)}`,
+      },
+    });
+    await prisma.rateCard.createMany({
+      data: [
+        {
+          companyId: A.company.id,
+          kind: "cost",
+          userId: A.tech.id,
+          hourlyRate: 245,
+          validFrom: new Date("2020-01-01T00:00:00.000Z"),
+        },
+        {
+          companyId: A.company.id,
+          kind: "sale",
+          customerId: A.customer.id,
+          hourlyRate: 800,
+          validFrom: new Date("2020-01-01T00:00:00.000Z"),
+        },
+      ],
+    });
+
+    const entryRes = await api("post", "/time-entries", A.tech.jwt).send({
+      customerId: A.customer.id,
+      machineId: machine.id,
+      description: "Fiktiv tid med redigeret reservedel",
+      startTime: "2026-06-16T08:00:00.000Z",
+      endTime: "2026-06-16T09:00:00.000Z",
+      parts: [
+        {
+          inventoryPartId: created.body.data.id,
+          name: "Fiktiv redigeret reservedel",
+          partNumber: created.body.data.partNumber,
+          quantity: 1,
+          unitPrice: 100,
+        },
+      ],
+    });
+    expect(entryRes.status).toBe(201);
+    const entryId = entryRes.body.data.id;
+
+    const patched = await api("patch", `/time-entries/${entryId}`, A.tech.jwt).send({
+      description: "Fiktiv tid med redigeret reservedel",
+      parts: [
+        {
+          inventoryPartId: created.body.data.id,
+          name: "Fiktiv redigeret reservedel",
+          partNumber: created.body.data.partNumber,
+          quantity: 3,
+          unitPrice: 100,
+        },
+      ],
+    });
+    expect(patched.status).toBe(200);
+
+    const submitted = await api("post", `/time-entries/${entryId}/submit`, A.tech.jwt).send({});
+    expect(submitted.status).toBe(200);
+    const approved = await api("post", `/time-entries/${entryId}/approve`, A.leader.jwt).send({});
+    expect(approved.status).toBe(200);
+
+    const movements = await prisma.stockMovement.findMany({
+      where: {
+        companyId: A.company.id,
+        inventoryPartId: created.body.data.id,
+        sourceType: "time_entry",
+        sourceId: entryId,
+        type: "consumption",
+      },
+      orderBy: [{ occurredAt: "asc" }, { createdAt: "asc" }],
+    });
+    expect(movements.map((row) => Number(row.quantityDelta))).toEqual([-1, -2]);
+
+    const uninvoiced = await api("get", "/billing/uninvoiced", A.admin.jwt);
+    expect(uninvoiced.status).toBe(200);
+    const materials = uninvoiced.body.data.filter((row) => row.source?.timeEntryId === entryId && row.source?.stockMovementId);
+    expect(materials).toHaveLength(2);
+    const billedQuantity = materials.reduce((sum, row) => sum + Number(row.quantity), 0);
+    expect(billedQuantity).toBe(3);
+    for (const row of materials) {
+      const movement = movements.find((item) => item.id === row.source.stockMovementId);
+      expect(movement).toBeTruthy();
+      expect(Number(row.quantity)).toBe(Math.abs(Number(movement.quantityDelta)));
+    }
+
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({
+      billableItemIds: materials.map((row) => row.id),
+    });
+    expect(draft.status).toBe(201);
+    const draftMaterials = draft.body.data.items.filter((row) => row.source?.stockMovementId);
+    expect(draftMaterials.reduce((sum, row) => sum + Number(row.quantity), 0)).toBe(3);
+    expect(draftMaterials.map((row) => row.source.stockMovementId).sort()).toEqual(movements.map((row) => row.id).sort());
+    for (const line of draftMaterials) {
+      const movement = movements.find((item) => item.id === line.source.stockMovementId);
+      expect(Number(line.quantity)).toBe(Math.abs(Number(movement.quantityDelta)));
+    }
+  });
+
+  test("an unallocated time item refreshes after an admin minute change", async () => {
+    const entry = await approvedEntry(A, {
+      description: "Fiktiv tid til minutændring",
+      durationMinutes: 90,
+      billableMinutes: 90,
+    });
+    const first = await uninvoicedFor(A.admin.jwt, entry.id);
+    expect(Number(first.quantity)).toBe(90);
+    expect(Number(first.amount)).toBe(1200);
+
+    const changed = await api("patch", `/time-entries/${entry.id}/admin`, A.admin.jwt).send({
+      reason: "Fiktiv rettelse af fakturerbare minutter",
+      billableMinutes: 60,
+    });
+    expect(changed.status).toBe(200);
+
+    const refreshed = await uninvoicedFor(A.admin.jwt, entry.id);
+    expect(refreshed.id).toBe(first.id);
+    expect(Number(refreshed.quantity)).toBe(60);
+    expect(Number(refreshed.amount)).toBe(800);
+
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [refreshed.id] });
+    expect(draft.status).toBe(201);
+    const finalized = await api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(finalized.status).toBe(200);
+    expect(Number(finalized.body.data.items[0].quantity)).toBe(60);
+    expect(Number(finalized.body.data.items[0].lineTotal)).toBe(800);
+
+    const later = await api("patch", `/time-entries/${entry.id}/admin`, A.admin.jwt).send({
+      reason: "Fiktiv senere minutændring",
+      billableMinutes: 30,
+    });
+    expect(later.status).toBe(200);
+    const invoice = await api("get", `/invoices/${draft.body.data.id}`, A.admin.jwt);
+    expect(invoice.status).toBe(200);
+    expect(Number(invoice.body.data.items[0].quantity)).toBe(60);
+    expect(Number(invoice.body.data.items[0].lineTotal)).toBe(800);
+  });
+
+  test("a deleted approved source cannot be drafted or finalized", async () => {
+    const openEntry = await approvedEntry(A, {
+      description: "Fiktiv tid der slettes før kladde",
+      durationMinutes: 45,
+      billableMinutes: 45,
+    });
+    const openItem = await uninvoicedFor(A.admin.jwt, openEntry.id);
+    expect(openItem).toBeTruthy();
+
+    const removedOpen = await api("delete", `/time-entries/${openEntry.id}`, A.admin.jwt).send({});
+    expect(removedOpen.status).toBe(200);
+    const afterDelete = await uninvoicedFor(A.admin.jwt, openEntry.id);
+    expect(afterDelete).toBeFalsy();
+    const refusedDraft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [openItem.id] });
+    expect(refusedDraft.status).toBe(409);
+
+    const draftedEntry = await approvedEntry(A, {
+      description: "Fiktiv tid der slettes efter kladde",
+      durationMinutes: 30,
+      billableMinutes: 30,
+    });
+    const draftedItem = await uninvoicedFor(A.admin.jwt, draftedEntry.id);
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({ billableItemIds: [draftedItem.id] });
+    expect(draft.status).toBe(201);
+    const removedDrafted = await api("delete", `/time-entries/${draftedEntry.id}`, A.admin.jwt).send({});
+    expect(removedDrafted.status).toBe(200);
+    const refusedFinalize = await api("post", `/invoices/${draft.body.data.id}/finalize`, A.admin.jwt).send({});
+    expect(refusedFinalize.status).toBe(409);
+    const stillDraft = await api("get", `/invoices/${draft.body.data.id}`, A.admin.jwt);
+    expect(stillDraft.body.data.status).toBe("draft");
+    expect(stillDraft.body.data.invoiceNumber).toBeFalsy();
+  });
+
+  test("an unused direct sale with a stored movement can be invoiced once", async () => {
+    const created = await api("post", "/inventory", A.warehouse.jwt).send({
+      name: "Fiktivt ubrugt salg",
+      partNumber: `SALE-${crypto.randomUUID().slice(0, 8)}`,
+      quantity: 5,
+      unitPrice: 150,
+      purchasePrice: 60,
+    });
+    expect(created.status).toBe(201);
+    const sale = await api("post", `/inventory/${created.body.data.id}/consume`, A.warehouse.jwt).send({
+      quantity: 2,
+      sale: {
+        unitSalePrice: 150,
+        partName: "Fiktivt ubrugt salg",
+        partNumber: created.body.data.partNumber,
+        source: "direct",
+      },
+    });
+    expect(sale.status).toBe(200);
+    const saleLine = await prisma.inventorySaleLine.findFirst({ where: { id: sale.body.data.saleLine.id } });
+    expect(saleLine.stockMovementId).toBeTruthy();
+
+    const uninvoiced = await api("get", "/billing/uninvoiced", A.admin.jwt);
+    expect(uninvoiced.status).toBe(200);
+    const listed = uninvoiced.body.data.find((row) => row.saleLineId === saleLine.id || row.source?.saleLineId === saleLine.id);
+    expect(listed).toBeTruthy();
+    expect(Number(listed.quantity)).toBe(2);
+    expect(listed.source.stockMovementId).toBe(saleLine.stockMovementId);
+
+    const draft = await api("post", "/invoices/drafts", A.admin.jwt).send({
+      saleLineIds: [saleLine.id],
+      customerName: "Fiktiv salgskunde",
+    });
+    expect(draft.status).toBe(201);
+    expect(draft.body.data.items[0].source.stockMovementId).toBe(saleLine.stockMovementId);
+    expect(Number(draft.body.data.items[0].quantity)).toBe(2);
+    expect(Number(draft.body.data.total)).toBe(300);
+
+    const again = await api("post", "/invoices/drafts", A.admin.jwt).send({
+      saleLineIds: [saleLine.id],
+      customerName: "Fiktiv salgskunde",
+    });
+    expect(again.status).toBe(409);
+
+    const listedAgain = await api("get", "/billing/uninvoiced", A.admin.jwt);
+    expect(listedAgain.body.data.find((row) => row.saleLineId === saleLine.id || row.source?.saleLineId === saleLine.id)).toBeFalsy();
   });
 });

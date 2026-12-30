@@ -447,27 +447,35 @@ const OfferPanel: React.FC<OfferPanelProps> = ({ addTask: addTaskProp }) => {
     const total = subtotal;
     const dueDate = new Date();
     dueDate.setDate(dueDate.getDate() + 14);
-    const inv = await addInvoice({
-      customerId: 'default',
-      customerName: offer.customerName,
-      date: new Date().toISOString(),
-      dueDate: dueDate.toISOString(),
-      status: 'draft',
-      items,
-      subtotal,
-      vat,
-      total,
-      notes: offer.notes,
-      offerId: offer.id,
-      taskId: offer.taskId,
-      machineId: offer.machineId,
-    });
-    setOffers(prev => prev.map(o => o.id === offer.id ? { ...o, invoiceId: inv.id } : o));
-    toast({
-      title: "Faktura oprettet",
-      description: `Fakturaen er gemt. Gå til Fakturaer for at downloade PDF.`,
-    });
-    navigate('/invoices');
+    try {
+      const inv = await addInvoice({
+        customerId: 'default',
+        customerName: offer.customerName,
+        date: new Date().toISOString(),
+        dueDate: dueDate.toISOString(),
+        status: 'draft',
+        items,
+        subtotal,
+        vat,
+        total,
+        notes: offer.notes,
+        offerId: offer.id,
+        taskId: offer.taskId,
+        machineId: offer.machineId,
+      });
+      setOffers(prev => prev.map(o => o.id === offer.id ? { ...o, invoiceId: inv.id } : o));
+      toast({
+        title: "Faktura oprettet",
+        description: `Fakturaen er gemt. Gå til Fakturaer for at downloade PDF.`,
+      });
+      navigate('/invoices');
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Faktura kunne ikke oprettes",
+        description: err instanceof Error ? err.message : "Fakturaen skal oprettes fra en godkendt fakturerbar kilde.",
+      });
+    }
   };
 
   return (

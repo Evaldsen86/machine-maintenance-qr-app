@@ -410,6 +410,9 @@ export interface InvoiceItem {
     timeEntryId?: string | null;
     stockMovementId?: string | null;
     timeEntryPartId?: string | null;
+    saleLineId?: string | null;
+    offerId?: string | null;
+    movementSourceId?: string | null;
   } | null;
 }
 

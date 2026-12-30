@@ -482,7 +482,7 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
       invoiceId: saved.id,
       status: 'invoiced'
     };
-    if (onTaskUpdate(updatedTask) === false) return;
+    if ((await onTaskUpdate(updatedTask)) === false) return;
 
     setShowInvoiceDialog(false);
     toast({
@@ -547,7 +547,8 @@ const TaskWorkflow: React.FC<TaskWorkflowProps> = ({
         quantity: part.quantity,
         unitPrice: part.unitPrice,
         totalPrice: part.totalPrice,
-        partId: part.id
+        partId: part.id,
+        timeEntryId: entry.id,
       });
     });
 

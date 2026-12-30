@@ -4,6 +4,7 @@ import { isApiConfigured } from '@/lib/apiClient';
 import { api } from '@/lib/publicQr';
 import { useAuth } from '@/hooks/useAuth';
 import { displayInvoiceLine } from '@/utils/invoiceLineDisplay';
+import { matchUninvoicedSources } from '@/utils/invoiceSourceMatch';
 
 const STORAGE_KEY = 'invoices';
 
@@ -110,25 +111,41 @@ export const useInvoices = () => {
       const billableItemIds = (invoice.items || [])
         .map((item) => item.billableItemId)
         .filter((id): id is string => Boolean(id));
+      const saleLineIds = (invoice.items || [])
+        .map((item) => item.source?.saleLineId)
+        .filter((id): id is string => Boolean(id));
       let created: ApiInvoice;
-      if (billableItemIds.length) {
+      if (billableItemIds.length || saleLineIds.length) {
         created = await api<ApiInvoice>('/invoices/drafts', 'POST', {
           billableItemIds,
+          saleLineIds,
           customerId: invoice.customerId && invoice.customerId.length === 36 ? invoice.customerId : undefined,
           customerName: invoice.customerName,
           notes: invoice.notes,
         });
       } else {
-        const uninvoiced = await api<Array<{ id: string; source?: { timeEntryId?: string | null; sourceId?: string } }>>('/billing/uninvoiced');
-        const sourceIds = new Set(
-          (invoice.items || []).flatMap((item) => [item.timeEntryId, item.partId, item.source?.sourceId].filter(Boolean) as string[])
-        );
-        const matched = uninvoiced.filter((row) => sourceIds.has(row.id) || (row.source?.timeEntryId && sourceIds.has(row.source.timeEntryId)) || (row.source?.sourceId && sourceIds.has(row.source.sourceId)));
+        const uninvoiced = await api<Array<{
+          id: string;
+          saleLineId?: string | null;
+          source?: {
+            timeEntryId?: string | null;
+            sourceId?: string;
+            timeEntryPartId?: string | null;
+            stockMovementId?: string | null;
+            saleLineId?: string | null;
+            offerId?: string | null;
+            movementSourceId?: string | null;
+          };
+        }>>('/billing/uninvoiced');
+        const matched = matchUninvoicedSources(uninvoiced, invoice.items || [], [invoice.offerId, invoice.taskId]);
         if (!matched.length) {
           throw new Error('Fakturaen skal oprettes fra en godkendt fakturerbar kilde.');
         }
+        const matchedSales = matched.filter((row) => row.saleLineId || row.source?.saleLineId);
+        const matchedItems = matched.filter((row) => !row.saleLineId && !row.source?.saleLineId);
         created = await api<ApiInvoice>('/invoices/drafts', 'POST', {
-          billableItemIds: matched.map((row) => row.id),
+          billableItemIds: matchedItems.map((row) => row.id),
+          saleLineIds: matchedSales.map((row) => row.saleLineId || row.source?.saleLineId || row.id),
           customerName: invoice.customerName,
           notes: invoice.notes,
         });

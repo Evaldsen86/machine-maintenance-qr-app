@@ -145,13 +145,17 @@ const serializeSource = (item) => {
     return { sourceType: "time", sourceId: item.timeEntryId, timeEntryId: item.timeEntryId };
   }
   if (item.stockMovementId) {
+    const movement = item.stockMovement;
     return {
       sourceType: "material",
       sourceId: item.stockMovementId,
       stockMovementId: item.stockMovementId,
-      inventoryPartId: item.stockMovement?.inventoryPartId || null,
-      movementSourceType: item.stockMovement?.sourceType || null,
-      movementSourceId: item.stockMovement?.sourceId || null,
+      inventoryPartId: movement?.inventoryPartId || null,
+      movementSourceType: movement?.sourceType || null,
+      movementSourceId: movement?.sourceId || null,
+      timeEntryId: movement?.sourceType === "time_entry" ? movement.sourceId : null,
+      saleLineId: item.saleLineId || null,
+      offerId: movement?.sourceType === "offer" ? movement.sourceId : null,
     };
   }
   if (item.timeEntryPartId) {
@@ -290,21 +294,95 @@ const workOrderBillable = async (tx, companyId, workOrderId) => {
   return workOrder.billingMode !== "non_billable";
 };
 
+const hasActiveAllocation = async (tx, billableItemId) => {
+  const allocation = await tx.billingAllocation.findFirst({
+    where: { billableItemId, releasedAt: null },
+    select: { id: true },
+  });
+  return Boolean(allocation);
+};
+
+const refreshUnallocatedItem = async (tx, existing, data) => {
+  if (await hasActiveAllocation(tx, existing.id)) return existing;
+  const changed =
+    qty(existing.quantity) !== qty(data.quantity) ||
+    money(existing.unitPrice) !== money(data.unitPrice) ||
+    money(existing.amount) !== money(data.amount) ||
+    String(existing.description || "") !== String(data.description || "") ||
+    (existing.unitCost == null ? null : money(existing.unitCost)) !== (data.unitCost == null ? null : money(data.unitCost));
+  if (!changed) return existing;
+  return tx.billableItem.update({
+    where: { id: existing.id },
+    data: {
+      quantity: data.quantity,
+      unitPrice: data.unitPrice,
+      unitCost: data.unitCost,
+      amount: data.amount,
+      description: data.description,
+      customerId: data.customerId || existing.customerId,
+    },
+  });
+};
+
 const upsertBillableItem = async (tx, data) => {
   const where = { companyId: data.companyId, voidedAt: null };
   if (data.timeEntryId) where.timeEntryId = data.timeEntryId;
   else if (data.stockMovementId) where.stockMovementId = data.stockMovementId;
   else if (data.timeEntryPartId) where.timeEntryPartId = data.timeEntryPartId;
   const existing = await tx.billableItem.findFirst({ where });
-  if (existing) return existing;
+  if (existing) return refreshUnallocatedItem(tx, existing, data);
   try {
     return await tx.billableItem.create({ data });
   } catch (err) {
     if (err && err.code === "P2002") {
-      return tx.billableItem.findFirst({ where });
+      const raced = await tx.billableItem.findFirst({ where });
+      return raced ? refreshUnallocatedItem(tx, raced, data) : raced;
     }
     throw err;
   }
+};
+
+const remainingMovementLots = (movements) => {
+  const lots = [];
+  for (const movement of movements) {
+    const delta = Number(movement.quantityDelta || 0);
+    if (movement.type === "consumption" && delta < 0) {
+      lots.push({ movement, remaining: qty(-delta) });
+      continue;
+    }
+    if (movement.type === "return" && delta > 0) {
+      let left = qty(delta);
+      for (let index = lots.length - 1; index >= 0 && left > 0; index -= 1) {
+        const take = Math.min(lots[index].remaining, left);
+        lots[index].remaining = qty(lots[index].remaining - take);
+        left = qty(left - take);
+      }
+    }
+  }
+  return lots.filter((lot) => lot.remaining > 0);
+};
+
+const sourceUnavailable = async (client, companyId, item) => {
+  if (item.timeEntryId) {
+    const entry = item.timeEntry?.id === item.timeEntryId
+      ? item.timeEntry
+      : await client.timeEntry.findFirst({ where: { id: item.timeEntryId, companyId } });
+    if (!entry || entry.deletedAt) return true;
+  }
+  if (item.timeEntryPartId) {
+    const part = item.timeEntryPart?.id === item.timeEntryPartId
+      ? item.timeEntryPart
+      : await client.timeEntryPart.findFirst({ where: { id: item.timeEntryPartId, companyId } });
+    if (!part || part.deletedAt) return true;
+    const entry = await client.timeEntry.findFirst({ where: { id: part.timeEntryId, companyId } });
+    if (!entry || entry.deletedAt) return true;
+  }
+  const movement = item.stockMovement;
+  if (movement?.sourceType === "time_entry" && movement.sourceId) {
+    const entry = await client.timeEntry.findFirst({ where: { id: movement.sourceId, companyId } });
+    if (!entry || entry.deletedAt) return true;
+  }
+  return false;
 };
 
 const resolveEntryCustomer = async (tx, entry) => {
@@ -395,63 +473,82 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
     }
 
     for (const [inventoryPartId, parts] of inventoryGroups) {
-      const movement = await client.stockMovement.findFirst({
+      const movements = await client.stockMovement.findMany({
         where: {
           companyId,
           inventoryPartId,
           sourceType: "time_entry",
           sourceId: entry.id,
-          type: "consumption",
+          type: { in: ["consumption", "return"] },
         },
-        orderBy: { occurredAt: "desc" },
+        orderBy: [{ occurredAt: "asc" }, { createdAt: "asc" }],
       });
-      const quantity = qty(parts.reduce((sum, part) => sum + Number(part.quantity || 0), 0));
-      const amount = money(parts.reduce((sum, part) => sum + materialAmount(part.quantity, part.unitPrice), 0));
-      const unitPrice = quantity ? money(amount / quantity) : money(parts[0].unitPrice);
-      const payload = {
-        companyId,
-        sourceType: "material",
-        timeEntryPartId: movement ? null : parts[0].id,
-        stockMovementId: movement ? movement.id : null,
-        customerId,
-        workOrderId: entry.workOrderId,
-        machineId: entry.machineId,
-        taskId: entry.taskId,
-        quantity,
-        unit: "stk",
-        unitPrice,
-        unitCost: null,
-        amount,
-        currency: "DKK",
-        approvedAt: entry.approvedAt,
-        description: parts.map((part) => part.name).filter(Boolean).join(", ") || parts[0].name,
-      };
-      if (!movement) {
+      const lots = remainingMovementLots(movements);
+      const groupQuantity = qty(parts.reduce((sum, part) => sum + Number(part.quantity || 0), 0));
+      const groupAmount = money(parts.reduce((sum, part) => sum + materialAmount(part.quantity, part.unitPrice), 0));
+      const unitPrice = groupQuantity ? money(groupAmount / groupQuantity) : money(parts[0].unitPrice);
+      const description = parts.map((part) => part.name).filter(Boolean).join(", ") || parts[0].name;
+      if (!lots.length) {
         for (const part of parts) {
           await upsertBillableItem(client, {
-            ...payload,
+            companyId,
+            sourceType: "material",
             timeEntryPartId: part.id,
+            stockMovementId: null,
+            customerId,
+            workOrderId: entry.workOrderId,
+            machineId: entry.machineId,
+            taskId: entry.taskId,
             quantity: qty(part.quantity),
+            unit: "stk",
             unitPrice: money(part.unitPrice),
+            unitCost: null,
             amount: materialAmount(part.quantity, part.unitPrice),
+            currency: "DKK",
+            approvedAt: entry.approvedAt,
             description: part.name,
           });
         }
         continue;
       }
-      const existing = await client.billableItem.findFirst({
-        where: { companyId, stockMovementId: movement.id, voidedAt: null },
+      const liveMovementIds = new Set(lots.map((lot) => lot.movement.id));
+      for (const lot of lots) {
+        const quantity = qty(lot.remaining);
+        await upsertBillableItem(client, {
+          companyId,
+          sourceType: "material",
+          timeEntryPartId: null,
+          stockMovementId: lot.movement.id,
+          customerId,
+          workOrderId: entry.workOrderId,
+          machineId: entry.machineId,
+          taskId: entry.taskId,
+          quantity,
+          unit: "stk",
+          unitPrice,
+          unitCost: null,
+          amount: materialAmount(quantity, unitPrice),
+          currency: "DKK",
+          approvedAt: entry.approvedAt,
+          description,
+        });
+      }
+      const stale = await client.billableItem.findMany({
+        where: {
+          companyId,
+          voidedAt: null,
+          stockMovement: {
+            inventoryPartId,
+            sourceType: "time_entry",
+            sourceId: entry.id,
+          },
+        },
         include: { allocations: { where: { releasedAt: null } } },
       });
-      if (!existing) {
-        await upsertBillableItem(client, payload);
-        continue;
-      }
-      if (existing.allocations.length === 0 && (qty(existing.quantity) !== quantity || money(existing.amount) !== amount)) {
-        await client.billableItem.update({
-          where: { id: existing.id },
-          data: { quantity, unitPrice, amount, description: payload.description },
-        });
+      for (const item of stale) {
+        if (!liveMovementIds.has(item.stockMovementId) && item.allocations.length === 0) {
+          await client.billableItem.update({ where: { id: item.id }, data: { voidedAt: new Date() } });
+        }
       }
     }
   }
@@ -467,13 +564,16 @@ const syncCompanyBillableItems = async (companyId, client = prisma) => {
       where: { companyId, stockMovementId: movement.id, voidedAt: null },
     });
     if (existing) continue;
-    // Direct sales without a stored customer stay uninvoiced until a draft names the customer.
-    // The source row is created when a customer can be resolved from a later draft request.
+    // Direct sales without a stored customer are listed from the sale row.
+    // The billable item is created when a draft names the customer.
   }
 };
 
 const attachSaleBillableItem = async (tx, { companyId, saleLine, movement, customerId }) => {
   if (!saleLine || !movement || !customerId) return null;
+  if (qty(saleLine.quantity) !== qty(Math.abs(Number(movement.quantityDelta || 0)))) {
+    throw new ApiError(409, "Sale quantity does not match the linked stock movement");
+  }
   return upsertBillableItem(tx, {
     companyId,
     sourceType: "material",
@@ -570,8 +670,50 @@ const listUninvoiced = async (auth) => {
   for (const item of items) {
     if (remainingQuantity(item) <= 0) continue;
     if (item.timeEntryId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) continue;
+    if (await sourceUnavailable(prisma, auth.companyId, item)) continue;
     const invoices = await invoicesForItem(auth.companyId, item.id);
     open.push(serializeItem(item, auth, { invoices }));
+  }
+
+  const sales = await prisma.inventorySaleLine.findMany({
+    where: { companyId: auth.companyId, stockMovementId: { not: null } },
+    include: { inventoryPart: true },
+    orderBy: { occurredAt: "asc" },
+  });
+  for (const sale of sales) {
+    const movement = await movementForSale(prisma, auth.companyId, sale);
+    if (!movement) continue;
+    if (qty(sale.quantity) !== qty(Math.abs(Number(movement.quantityDelta || 0)))) continue;
+    const existing = await prisma.billableItem.findFirst({
+      where: { companyId: auth.companyId, stockMovementId: movement.id, voidedAt: null },
+      include: { allocations: { where: { releasedAt: null } } },
+    });
+    if (existing && remainingQuantity(existing) <= 0) continue;
+    if (existing) continue;
+    open.push({
+      id: sale.id,
+      sourceType: "material",
+      description: `${sale.partName} (${sale.partNumber})`,
+      customerId: null,
+      customerName: null,
+      quantity: qty(sale.quantity),
+      remainingQuantity: qty(sale.quantity),
+      unit: "stk",
+      unitPrice: moneyNumber(sale.unitSalePrice),
+      amount: moneyNumber(sale.lineTotal),
+      reservedInDraft: false,
+      saleLineId: sale.id,
+      source: {
+        sourceType: "sale",
+        sourceId: sale.id,
+        saleLineId: sale.id,
+        stockMovementId: movement.id,
+        offerId: sale.offerId || null,
+        movementSourceType: movement.sourceType || null,
+        movementSourceId: movement.sourceId || null,
+      },
+      invoices: [],
+    });
   }
   return open;
 };
@@ -579,11 +721,34 @@ const listUninvoiced = async (auth) => {
 const createDraft = async (auth, body, req) => {
   requireManage(auth);
   await syncCompanyBillableItems(auth.companyId);
+  if (!(body.billableItemIds || []).length && !(body.saleLineIds || []).length) {
+    throw new ApiError(400, "At least one billable source is required");
+  }
 
   const created = await prisma.$transaction(async (tx) => {
-    await lockItems(tx, auth.companyId, body.billableItemIds);
+    let customer = await ensureCustomer(tx, auth.companyId, body);
+    const billableItemIds = [...(body.billableItemIds || [])];
+    for (const saleLineId of body.saleLineIds || []) {
+      const sale = await tx.inventorySaleLine.findFirst({
+        where: { id: saleLineId, companyId: auth.companyId },
+        include: { inventoryPart: true },
+      });
+      if (!sale) throw new ApiError(404, "Sale line not found");
+      const movement = await movementForSale(tx, auth.companyId, sale);
+      if (!movement) throw new ApiError(409, "Sale has no stock movement");
+      if (!customer) throw new ApiError(400, "Customer is required");
+      const item = await attachSaleBillableItem(tx, {
+        companyId: auth.companyId,
+        saleLine: sale,
+        movement,
+        customerId: customer.id,
+      });
+      if (!item) throw new ApiError(409, "Sale has no stock movement");
+      billableItemIds.push(item.id);
+    }
+    await lockItems(tx, auth.companyId, billableItemIds);
     const items = await tx.billableItem.findMany({
-      where: { companyId: auth.companyId, id: { in: body.billableItemIds }, voidedAt: null },
+      where: { companyId: auth.companyId, id: { in: billableItemIds }, voidedAt: null },
       include: {
         customer: true,
         allocations: { where: { releasedAt: null } },
@@ -592,15 +757,17 @@ const createDraft = async (auth, body, req) => {
         stockMovement: true,
       },
     });
-    if (items.length !== body.billableItemIds.length) throw new ApiError(404, "Billable source not found");
+    if (items.length !== billableItemIds.length) throw new ApiError(404, "Billable source not found");
 
-    let customer = await ensureCustomer(tx, auth.companyId, body);
     for (const item of items) {
       if (remainingQuantity(item) <= 0) {
         throw new ApiError(409, "Source is already billed or reserved on a draft");
       }
       if (item.timeEntryId && timeSourceClosed(item.timeEntry) && activeAllocations(item).length === 0) {
         throw new ApiError(409, "Source is already billed or reserved on a draft");
+      }
+      if (await sourceUnavailable(tx, auth.companyId, item)) {
+        throw new ApiError(409, "Source is no longer available for invoicing");
       }
       if (!customer) {
         customer = item.customer;
@@ -808,6 +975,19 @@ const finalizeInvoice = async (auth, id, req) => {
 
     const itemIds = invoice.lines.flatMap((line) => line.allocations.map((row) => row.billableItemId));
     await lockItems(tx, auth.companyId, itemIds);
+    if (invoice.kind !== "credit_note") {
+      for (const line of invoice.lines) {
+        for (const allocation of line.allocations) {
+          const item = await tx.billableItem.findFirst({
+            where: { id: allocation.billableItemId, companyId: auth.companyId },
+            include: { timeEntry: true, timeEntryPart: true, stockMovement: true },
+          });
+          if (!item || (await sourceUnavailable(tx, auth.companyId, item))) {
+            throw new ApiError(409, "Source is no longer available for invoicing");
+          }
+        }
+      }
+    }
 
     const company = await tx.company.findFirst({ where: { id: auth.companyId } });
     const number =

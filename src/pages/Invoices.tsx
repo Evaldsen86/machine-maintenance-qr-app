@@ -44,12 +44,13 @@ const statusVariants: Record<string, "default" | "secondary" | "destructive" | "
 type UninvoicedItem = {
   id: string;
   description: string;
-  customerId: string;
+  customerId: string | null;
   customerName?: string | null;
   quantity: number;
   unit: string;
   amount: number;
-  source?: { sourceType?: string; sourceId?: string; timeEntryId?: string | null };
+  saleLineId?: string | null;
+  source?: { sourceType?: string; sourceId?: string; timeEntryId?: string | null; saleLineId?: string | null };
 };
 
 const Invoices: React.FC = () => {
@@ -63,6 +64,7 @@ const Invoices: React.FC = () => {
   const [showViewDialog, setShowViewDialog] = useState(false);
   const [uninvoiced, setUninvoiced] = useState<UninvoicedItem[]>([]);
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
+  const [saleCustomerName, setSaleCustomerName] = useState('');
 
   const filteredInvoices = useMemo(() => {
     let result = invoices;
@@ -122,10 +124,15 @@ const Invoices: React.FC = () => {
       toast({ variant: 'destructive', title: 'Fejl', description: 'Vælg mindst én godkendt kilde.' });
       return;
     }
+    const saleCustomer = chosen.find((row) => !row.customerId);
+    if (saleCustomer && !saleCustomerName.trim()) {
+      toast({ variant: 'destructive', title: 'Fejl', description: 'Angiv kunden for salget før kladden oprettes.' });
+      return;
+    }
     try {
       await addInvoice({
-        customerId: chosen[0].customerId,
-        customerName: chosen[0].customerName || 'Kunde',
+        customerId: chosen[0].customerId || undefined,
+        customerName: chosen[0].customerName || saleCustomerName.trim() || 'Kunde',
         items: chosen.map((row) => ({
           id: row.id,
           type: row.unit === 'minute' ? 'time' : 'part',
@@ -133,8 +140,11 @@ const Invoices: React.FC = () => {
           quantity: row.quantity,
           unitPrice: row.amount,
           totalPrice: row.amount,
-          billableItemId: row.id,
+          billableItemId: row.saleLineId || row.source?.saleLineId ? undefined : row.id,
           timeEntryId: row.source?.timeEntryId || undefined,
+          source: row.saleLineId || row.source?.saleLineId
+            ? { saleLineId: row.saleLineId || row.source?.saleLineId, sourceId: row.source?.sourceId }
+            : undefined,
         })),
         subtotal: chosen.reduce((sum, row) => sum + row.amount, 0),
         vat: 0,
@@ -210,6 +220,13 @@ const Invoices: React.FC = () => {
                     <div className="font-medium">{formatCurrency(row.amount)}</div>
                   </label>
                 ))
+              )}
+              {uninvoiced.some((row) => selectedSources.includes(row.id) && !row.customerId) && (
+                <Input
+                  value={saleCustomerName}
+                  onChange={(e) => setSaleCustomerName(e.target.value)}
+                  placeholder="Kundenavn til salget"
+                />
               )}
               <Button onClick={createDraftFromSources} disabled={selectedSources.length === 0}>
                 Opret kladde
