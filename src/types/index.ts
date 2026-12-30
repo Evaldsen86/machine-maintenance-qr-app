@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'leader' | 'lagermand' | 'mechanic' | 'technician' | 'driver' | 'blacksmith' | 'guest' | 'viewer' | 'customer';
+export type UserRole = 'admin' | 'leader' | 'finance' | 'lagermand' | 'mechanic' | 'technician' | 'driver' | 'blacksmith' | 'guest' | 'viewer' | 'customer';
 
 export interface User {
   id: string;
@@ -16,6 +16,7 @@ export interface User {
   canRegisterLubrication?: boolean;
   /** Granted by the backend; absent for demo users. */
   capabilities?: Capabilities;
+  mustChangePassword?: boolean;
 }
 
 export interface Capabilities {
@@ -26,6 +27,7 @@ export interface Capabilities {
   readAllTimeEntries: boolean;
   readAutomation?: boolean;
   manageAutomation?: boolean;
+  manageUsers?: boolean;
 }
 
 export interface Location {

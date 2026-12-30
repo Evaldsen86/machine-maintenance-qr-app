@@ -1,4 +1,5 @@
-const ACCESS_TOKEN_KEY = "maskiina_access_token";
+let accessToken: string | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
 
 export const getApiBaseUrl = (): string => {
   const raw = import.meta.env.VITE_API_URL as string | undefined;
@@ -8,12 +9,10 @@ export const getApiBaseUrl = (): string => {
 
 export const isApiConfigured = (): boolean => Boolean(getApiBaseUrl());
 
-export const getAccessToken = (): string | null =>
-  localStorage.getItem(ACCESS_TOKEN_KEY);
+export const getAccessToken = (): string | null => accessToken;
 
 export const setAccessToken = (token: string | null) => {
-  if (!token) localStorage.removeItem(ACCESS_TOKEN_KEY);
-  else localStorage.setItem(ACCESS_TOKEN_KEY, token);
+  accessToken = token;
 };
 
 export class ApiClientError extends Error {
@@ -30,7 +29,35 @@ export class ApiClientError extends Error {
 type ApiOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
   auth?: boolean;
+  retryOnUnauthorized?: boolean;
 };
+
+const parseJson = async (res: Response) => res.json().catch(() => ({}));
+
+export async function refreshSession(): Promise<boolean> {
+  if (!isApiConfigured()) return false;
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const res = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        referrerPolicy: "no-referrer",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const json = await parseJson(res);
+      if (!res.ok || !json?.token) {
+        accessToken = null;
+        return false;
+      }
+      accessToken = json.token;
+      return true;
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
 
 export async function apiRequest<T = unknown>(
   path: string,
@@ -56,15 +83,20 @@ export async function apiRequest<T = unknown>(
   }
 
   const res = await fetch(`${base}${path.startsWith("/") ? path : `/${path}`}`, {
-    // The page URL may hold a public QR token, which must stay out of Referer logs.
     referrerPolicy: "no-referrer",
+    credentials: "include",
     ...options,
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
-  const json = await res.json().catch(() => ({}));
-  if (res.status === 401 && headers.Authorization) {
+  const json = await parseJson(res);
+  const canRetry = options.auth !== false && options.retryOnUnauthorized !== false && res.status === 401 && !path.startsWith("/auth/login") && path !== "/auth/refresh";
+  if (canRetry) {
+    const refreshed = await refreshSession();
+    if (refreshed) {
+      return apiRequest<T>(path, { ...options, retryOnUnauthorized: false });
+    }
     window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
   }
   if (!res.ok) {
@@ -83,8 +115,14 @@ export async function apiBlob(path: string): Promise<Blob> {
   const token = getAccessToken();
   const res = await fetch(`${getApiBaseUrl()}${path}`, {
     referrerPolicy: "no-referrer",
+    credentials: "include",
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
+  if (res.status === 401) {
+    const refreshed = await refreshSession();
+    if (refreshed) return apiBlob(path);
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
   if (!res.ok) throw new ApiClientError(`API-fejl (${res.status})`, res.status);
   return res.blob();
 }

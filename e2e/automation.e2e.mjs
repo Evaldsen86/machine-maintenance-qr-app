@@ -26,7 +26,7 @@ const call = async (path, { token, method = 'GET', body } = {}) => {
   const res = await fetch(API + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body && JSON.stringify(body) });
   return (await res.json()).data;
 };
-const token = async (email) => (await (await fetch(`${API}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: PASSWORD }) })).json()).token;
+const token = async (email) => (await (await fetch(`${API}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companySlug: env.SEED_COMPANY_SLUG || 'default-company', email, password: PASSWORD }) })).json()).token;
 
 assert.ok(PASSWORD, 'E2E_PASSWORD is required');
 const browser = await chromium.launch({ executablePath: env.CHROME_PATH || undefined });
@@ -36,6 +36,7 @@ const login = async (email, viewport = { width: 1366, height: 900 }) => {
   page.setDefaultTimeout(25000);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(APP);
+  if (await page.locator('#company').count()) await page.fill('#company', env.SEED_COMPANY_SLUG || 'default-company');
   await page.fill('#email', email);
   await page.fill('#password', PASSWORD);
   await page.click('button[type=submit]');

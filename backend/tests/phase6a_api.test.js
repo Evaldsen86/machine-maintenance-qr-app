@@ -29,6 +29,7 @@ describe("Phase 6A Prisma API (integration)", () => {
     require("./support/seedCredentials").runSeed();
 
     const loginRes = await request(app).post("/api/v1/auth/login").send({
+      companySlug: process.env.SEED_COMPANY_SLUG || "default-company",
       email: adminEmail,
       password: adminPassword,
     });

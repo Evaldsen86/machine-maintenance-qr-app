@@ -34,7 +34,7 @@ describeDb("Public QR access (integration)", () => {
       const role = await prisma.role.create({ data: { companyId, code: roleCode, name: roleCode } });
       await prisma.userRole.create({ data: { companyId, userId: user.id, roleId: role.id } });
     }
-    return { ...user, jwt: sign(user) };
+    return { ...user, jwt: await sign(user) };
   };
 
   const tenant = async (label) => {
@@ -71,7 +71,7 @@ describeDb("Public QR access (integration)", () => {
     process.env.PUBLIC_QR_RATE_LIMIT = "10000";
     ({ app } = require("../src/app"));
     ({ prisma } = require("../src/lib/prisma"));
-    ({ signAccessToken: sign } = require("../src/utils/jwt"));
+    ({ issueTestAccessToken: sign } = require("./support/issueToken"));
     A = await tenant("A");
     B = await tenant("B");
   });
@@ -79,7 +79,7 @@ describeDb("Public QR access (integration)", () => {
   afterAll(async () => {
     if (!prisma) return;
     const where = { companyId: { in: companies } };
-    for (const m of ["auditLog", "machinePublicImage", "machinePublicProfile", "companyPublicQrSetting", "qRCode", "task", "machineDocument", "serviceRecord", "machine", "userRole", "permission", "role", "user"]) {
+    for (const m of ["auditLog", "authRefreshToken", "authSession", "machinePublicImage", "machinePublicProfile", "companyPublicQrSetting", "qRCode", "task", "machineDocument", "serviceRecord", "machine", "userRole", "permission", "role", "user"]) {
       await prisma[m].deleteMany({ where });
     }
     await prisma.company.deleteMany({ where: { id: { in: companies } } });
@@ -258,7 +258,7 @@ describeDb("Public QR access (integration)", () => {
   });
 
   test("repeated failed logins are throttled", async () => {
-    const attempt = () => api("post", "/auth/login").send({ email: "nobody@example.test", password: "wrong-password" });
+    const attempt = () => api("post", "/auth/login").send({ companySlug: "default-company", email: "nobody@example.test", password: "wrong-password" });
     for (let i = 0; i < 10; i++) await attempt().expect(401);
     await attempt().expect(429);
   });

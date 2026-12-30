@@ -8,6 +8,8 @@ Related: [Module matrix](MODULE_READINESS_MATRIX.md) · [Invoicing](INVOICE_TRAC
 
 > **Update: automation.** A PostgreSQL job worker (`npm run worker` in `backend/`) now delivers the email outbox and runs two opt-in reminders for forgotten timers and pending approvals. Admins configure them at `/automation`. See the top of [AUTOMATION_ENGINE_DESIGN.md](AUTOMATION_ENGINE_DESIGN.md).
 
+> **Update: sessions and roles.** Login is company-aware. Access tokens stay short-lived; a rotating refresh token in an HttpOnly cookie keeps the session alive. Logout, disable, password change and role change revoke the session on the server. Admins manage users at `/user-management` in API mode. See [DEMO_GUIDE.md](DEMO_GUIDE.md).
+
 ## 1. Summary
 
 Maskiina.gl is a CMMS and operations platform for workshops and service companies, first for internal use at Saffiorfik and later for other companies. It should be self-hosted.
@@ -66,7 +68,7 @@ npm start          # http://localhost:3000/api/v1/health
 
 In a second shell with the same variables, run `npm run worker` for background jobs. `npm run demo:reminders` adds local sample data; `npm run test:e2e:automation` from the root checks the UI.
 
-To connect the UI, set `VITE_API_URL=http://localhost:3000/api/v1` and run `npm run dev`. Only API-backed screens are shown in that mode. Integration tests: `RUN_PHASE6A_DB_TESTS=true npm run test:db`. The variables must be exported in the shell; `backend/.env` alone leaves the tests skipped. Never point tests at a real database.
+To connect the UI, set `VITE_API_URL=http://localhost:3000/api/v1` and run `npm run dev`. Only API-backed screens are shown in that mode. Login needs the company slug (`default-company` unless you changed `SEED_COMPANY_SLUG`). Refresh uses an HttpOnly cookie on `/api/v1/auth`, which is the safe choice for a same-origin self-hosted install: JavaScript cannot read it, and `SameSite=Lax` blocks cross-site posts. Integration tests: `RUN_PHASE6A_DB_TESTS=true npm run test:db`. The variables must be exported in the shell; `backend/.env` alone leaves the tests skipped. Never point tests at a real database.
 
 ### Docker
 
@@ -97,10 +99,10 @@ Docker was not installed in the review environment, so these findings come from 
 |---|---|
 | Schema | `companyId` everywhere; decimals for money. Many models have no API. Missing: equipment, projects, prices on parts, maintenance plans, generic invoice lines |
 | Migrations | Blocked by the BOM. Time tables were folded into the initial migration |
-| Authentication | Email + password. No refresh, logout, reset or rate limit |
+| Authentication | Company slug + email + password. Refresh with rotation and reuse detection. Server-side logout. See the update at the top |
 | Password hashing | bcrypt cost 12, adequate |
-| JWT | 15 min default, stored in localStorage. Invalid tokens now return 401 and disabled users are rejected |
-| Permissions | Hardcoded role checks; permission middleware unused; no role assignment API |
+| JWT | 15 min access token in memory. Refresh token in an HttpOnly cookie. Sessions are revoked on logout, disable, password change and role change |
+| Permissions | Role checks remain; admins assign and revoke roles. Finance can read machines and all time entries |
 | Endpoints | `/auth/login`, `/companies`, `/users`, `/roles`, `/machines`, `/qr-codes`, `/time-entries`, `/tasks/:id/time-entries`, `/notification-settings`, `/email-outbox`, `/internal/jobs` |
 | Validation | Zod on inputs; some unbounded fields |
 | Errors | Prisma conflicts and CORS rejections become 500; 5xx not logged in production |
@@ -155,7 +157,7 @@ The foundation is sound: every table has `companyId`, and the token's company sc
 | Invoice numbering | Unique per company; no generator |
 | Export, per-company restore | Do not exist |
 
-Open risks: foreign keys do not include `companyId`; login looks up email globally although it is unique only per company; any company admin can call `POST /companies`; suspended companies are not blocked. The prototype UI has no tenancy at all.
+Open risks: foreign keys do not include `companyId`; any company admin can call `POST /companies`; suspended companies are not blocked. Login now requires the company slug. The prototype UI has no tenancy at all.
 
 ## 8. Security concerns
 
@@ -163,7 +165,7 @@ Open risks: foreign keys do not include `companyId`; login looks up email global
 2. Failed API logins fall back to mock login, where any password works.
 3. UI roles come from editable localStorage; `/invoices` and `/arkiv` lack role guards.
 4. Default seed passwords and placeholder secrets are accepted.
-5. No login rate limiting, revocation or security headers.
+5. Login rate limiting, session revocation and API security headers are in place. A reverse proxy should still add the same headers for the SPA.
 6. Any user can list colleagues' contact details and all QR tokens.
 7. Anonymous QR view in the prototype exposes task rates.
 8. A third-party script is loaded in `index.html`; print views do not escape HTML.

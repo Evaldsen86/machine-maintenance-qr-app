@@ -1,12 +1,13 @@
 const jwt = require("jsonwebtoken");
 const env = require("../config/env");
 
-const signAccessToken = (user) =>
+const signAccessToken = (user, sessionId) =>
   jwt.sign(
     {
       sub: user.id,
       companyId: user.companyId,
       isCompanyAdmin: Boolean(user.isCompanyAdmin),
+      sid: sessionId,
     },
     env.jwtSecret,
     { expiresIn: env.jwtExpiresIn, algorithm: "HS256" }
@@ -18,4 +19,3 @@ module.exports = {
   signAccessToken,
   verifyAccessToken,
 };
-

@@ -22,6 +22,8 @@ import ServerMachineDetail from "./pages/ServerMachineDetail";
 import ServerSettings from "./pages/ServerSettings";
 import Automation from "./pages/Automation";
 import PublicQr from "./pages/PublicQr";
+import ServerUsers from "./pages/ServerUsers";
+import ChangePassword from "./pages/ChangePassword";
 import { useState } from "react";
 import Navbar from "@/components/Navbar";
 import { isApiConfigured } from "@/lib/apiClient";
@@ -43,14 +45,18 @@ const createQueryClient = () => new QueryClient({
   },
 });
 
-const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
-  const { isAuthenticated, isLoading } = useAuth();
+const ProtectedRoute = ({ children, allowPasswordChange = false }: { children: React.ReactNode; allowPasswordChange?: boolean }) => {
+  const { isAuthenticated, isLoading, mustChangePassword } = useAuth();
+  const location = useLocation();
 
   if (isLoading) {
     return <p className="p-8 text-center text-muted-foreground">Indlæser…</p>;
   }
   if (!isAuthenticated) {
     return <Navigate to="/" replace />;
+  }
+  if (mustChangePassword && !allowPasswordChange && location.pathname !== '/skift-adgangskode') {
+    return <Navigate to="/skift-adgangskode" replace />;
   }
   return <>{children}</>;
 };
@@ -89,6 +95,16 @@ const ServerRoutes = () => {
         <RoleRoute allowed={Boolean(user?.capabilities?.readAutomation)}>
           <Automation />
         </RoleRoute>
+      } />
+      <Route path="/user-management" element={
+        <RoleRoute allowed={Boolean(user?.capabilities?.manageUsers) || hasPermission('admin')}>
+          <ServerUsers />
+        </RoleRoute>
+      } />
+      <Route path="/skift-adgangskode" element={
+        <ProtectedRoute allowPasswordChange>
+          <ChangePassword />
+        </ProtectedRoute>
       } />
       <Route path="*" element={<ProtectedRoute><Navigate to="/dashboard" replace /></ProtectedRoute>} />
     </Routes>

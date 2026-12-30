@@ -42,12 +42,17 @@ module.exports = {
   databaseUrl: process.env.DATABASE_URL,
   jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || "15m",
+  refreshExpiresIn: process.env.REFRESH_EXPIRES_IN || "14d",
+  refreshCookieName: process.env.REFRESH_COOKIE_NAME || "maskiina_refresh",
+  cookieSecure: parseBool(process.env.COOKIE_SECURE, (process.env.NODE_ENV || "development") === "production"),
   corsOrigins: parseOrigins(process.env.CORS_ORIGIN),
   appPublicUrl: (process.env.APP_PUBLIC_URL || "http://localhost:8081").replace(/\/+$/, ""),
   // Number of reverse proxies in front of the API (e.g. 1 behind nginx).
   trustProxy: Number(process.env.TRUST_PROXY || 0),
   publicQrRateLimit: Number(process.env.PUBLIC_QR_RATE_LIMIT || 120),
   loginRateLimit: Number(process.env.LOGIN_RATE_LIMIT || 10),
+  authRateLimit: Number(process.env.AUTH_RATE_LIMIT || 300),
+  refreshReuseGraceMs: Number(process.env.REFRESH_REUSE_GRACE_MS || 15000),
   email: {
     enabled: emailEnabled,
     provider: emailProvider,

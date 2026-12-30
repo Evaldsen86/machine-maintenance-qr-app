@@ -7,7 +7,7 @@
 | # | Step | Status | Tasks | Design |
 |---|---|---|---|---|
 | 1 | Public QR access | Implemented | – | [PUBLIC_QR_ACCESS_DESIGN.md](PUBLIC_QR_ACCESS_DESIGN.md) |
-| 2 | Critical authentication | Partly done | P0-2, P1-1, P1-2, P1-3 | [DEVELOPER_HANDOVER.md](DEVELOPER_HANDOVER.md) |
+| 2 | Critical authentication | P1-1 and P1-2 done; P0-2 and P1-3 remain | P0-2, P1-1, P1-2, P1-3 | [DEVELOPER_HANDOVER.md](DEVELOPER_HANDOVER.md) |
 | 3 | Self-hosted foundation | Design | P0-5, P0-6, P0-7, P1-18 | [SELF_HOSTED_ARCHITECTURE.md](SELF_HOSTED_ARCHITECTURE.md) |
 | 4 | Supabase removal | Design | P1-19 | [SUPABASE_REMOVAL_PLAN.md](SUPABASE_REMOVAL_PLAN.md) |
 | 5 | Core data to PostgreSQL | Design | P1-4, P1-5, P1-7, P1-10, P1-13, P1-16, P1-17, P2-2, P2-3 | [TIME_REGISTRATION_MIGRATION_PLAN.md](TIME_REGISTRATION_MIGRATION_PLAN.md), [INTERNAL_PILOT_PLAN.md](INTERNAL_PILOT_PLAN.md) |

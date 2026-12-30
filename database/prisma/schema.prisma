@@ -189,6 +189,8 @@ model Company {
   automationExecutions  AutomationExecution[]
   automationDeliveries  AutomationDelivery[]
   notifications         Notification[]
+  authSessions          AuthSession[]
+  authRefreshTokens     AuthRefreshToken[]
 
   @@index([status])
   @@index([deletedAt])
@@ -204,6 +206,7 @@ model User {
   phone             String?
   status            UserStatus  @default(active)
   isCompanyAdmin    Boolean     @default(false) @map("is_company_admin")
+  mustChangePassword Boolean    @default(false) @map("must_change_password")
   lastLoginAt       DateTime?   @map("last_login_at")
   createdAt         DateTime    @default(now()) @map("created_at")
   updatedAt         DateTime    @updatedAt @map("updated_at")
@@ -225,6 +228,7 @@ model User {
   invoicesCreated   Invoice[]   @relation("InvoiceCreatedBy")
   emailOutbox       EmailOutbox[] @relation("EmailOutboxRecipientUser")
   notifications     Notification[]
+  authSessions      AuthSession[]
 
   @@unique([companyId, email])
   @@unique([companyId, id])
@@ -1182,6 +1186,45 @@ model AutomationDelivery {
   @@index([companyId, emailOutboxId])
   @@index([companyId, notificationId])
   @@map("automation_deliveries")
+}
+
+model AuthSession {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId          String    @map("company_id") @db.Uuid
+  userId             String    @map("user_id") @db.Uuid
+  familyId           String    @map("family_id") @db.Uuid
+  expiresAt          DateTime  @map("expires_at")
+  revokedAt          DateTime? @map("revoked_at")
+  revokedReason      String?   @map("revoked_reason")
+  lastUsedAt         DateTime? @map("last_used_at")
+  ipAddress          String?   @map("ip_address")
+  userAgent          String?   @map("user_agent")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  company            Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user               User      @relation(fields: [companyId, userId], references: [companyId, id], onDelete: Cascade)
+  refreshTokens      AuthRefreshToken[]
+
+  @@index([companyId, userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model AuthRefreshToken {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  sessionId   String    @map("session_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  usedAt      DateTime? @map("used_at")
+
+  company     Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  session     AuthSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, sessionId])
+  @@map("auth_refresh_tokens")
 }
 
 model Notification {

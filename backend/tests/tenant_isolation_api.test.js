@@ -20,7 +20,7 @@ describeDb("Tenant isolation API (integration)", () => {
     request(app)[method](`/api/v1${path}`).set("Authorization", `Bearer ${token}`);
 
   const createTenant = async (label) => {
-    const { signAccessToken } = require("../src/utils/jwt");
+    const { issueTestAccessToken } = require("./support/issueToken");
     const suffix = crypto.randomBytes(6).toString("hex");
     const company = await prisma.company.create({
       data: { name: `Isolation ${label} ${suffix}`, slug: `iso-${label}-${suffix}` },
@@ -75,7 +75,7 @@ describeDb("Tenant isolation API (integration)", () => {
         idempotencyKey: `iso-${suffix}`,
       },
     });
-    return { company, user, role, machine, task, customer, offer, qr, entry, outbox, token: signAccessToken(user) };
+    return { company, user, role, machine, task, customer, offer, qr, entry, outbox, token: await issueTestAccessToken(user) };
   };
 
   const clearActive = () =>
@@ -96,7 +96,7 @@ describeDb("Tenant isolation API (integration)", () => {
   afterAll(async () => {
     if (!prisma) return;
     const where = { companyId: { in: createdCompanyIds } };
-    for (const model of ["auditLog", "emailOutbox", "timeEntry", "qRCode", "task", "offer", "customer", "machine", "userRole", "role", "user"]) {
+    for (const model of ["auditLog", "authRefreshToken", "authSession", "emailOutbox", "timeEntry", "qRCode", "task", "offer", "customer", "machine", "userRole", "role", "user"]) {
       await prisma[model].deleteMany({ where });
     }
     await prisma.company.deleteMany({ where: { id: { in: createdCompanyIds } } });
@@ -216,7 +216,7 @@ describeDb("Tenant isolation API (integration)", () => {
   });
 
   test("a disabled user's existing token stops working", async () => {
-    const { signAccessToken } = require("../src/utils/jwt");
+    const { issueTestAccessToken } = require("./support/issueToken");
     const user = await prisma.user.create({
       data: {
         companyId: A.company.id,
@@ -226,7 +226,7 @@ describeDb("Tenant isolation API (integration)", () => {
         isCompanyAdmin: true,
       },
     });
-    const token = signAccessToken(user);
+    const token = await issueTestAccessToken(user);
     expect((await api("get", "/machines", token)).status).toBe(200);
     await prisma.user.update({ where: { id: user.id }, data: { status: "disabled" } });
     expect((await api("get", "/machines", token)).status).toBe(401);

@@ -9,6 +9,13 @@ const resetPasswords = !isProduction && process.env.SEED_RESET_PASSWORDS === "tr
 const ADMIN_ROLE_CODE = "admin";
 const LEADER_ROLE_CODE = "leader";
 const TECHNICIAN_ROLE_CODE = "technician";
+const FINANCE_ROLE_CODE = "finance";
+const EXTRA_ROLES = [
+  ["mechanic", "Mekaniker", "Mechanic"],
+  ["blacksmith", "Smed", "Blacksmith"],
+  ["lagermand", "Lagermand", "Warehouse"],
+  ["driver", "Chauffør", "Driver"],
+];
 
 const upsertRole = async (companyId, code, name, description) =>
   prisma.role.upsert({
@@ -56,6 +63,9 @@ const run = async () => {
   const techEmail = (process.env.SEED_TECH_EMAIL || "tech@maskiina.local").toLowerCase();
   const techPassword = (isProduction ? null : requireSeedPassword(process.env, "SEED_TECH_PASSWORD"));
   const techName = process.env.SEED_TECH_NAME || "Test Technician";
+  const financeEmail = (process.env.SEED_FINANCE_EMAIL || "finance@maskiina.local").toLowerCase();
+  const financePassword = isProduction ? null : requireSeedPassword(process.env, "SEED_FINANCE_PASSWORD");
+  const financeName = process.env.SEED_FINANCE_NAME || "Finance User";
 
   const passwordHash = await bcrypt.hash(adminPassword, 12);
 
@@ -77,6 +87,15 @@ const run = async () => {
     "Technician",
     "Technician — registers and submits time"
   );
+  const financeRole = await upsertRole(
+    company.id,
+    FINANCE_ROLE_CODE,
+    "Økonomi",
+    "Finance — reads machines and all time entries; cannot register or approve time"
+  );
+  for (const [code, name, description] of EXTRA_ROLES) {
+    await upsertRole(company.id, code, name, description);
+  }
 
   const admin = await upsertUserWithRole({
     companyId: company.id,
@@ -112,11 +131,21 @@ const run = async () => {
     passwordHash: techPasswordHash,
   });
 
+  const financePasswordHash = await bcrypt.hash(financePassword, 12);
+  const finance = await upsertUserWithRole({
+    companyId: company.id,
+    roleId: financeRole.id,
+    email: financeEmail,
+    fullName: financeName,
+    passwordHash: financePasswordHash,
+  });
+
   console.log("Seed complete");
   console.log(`Company: ${company.name} (${company.slug})`);
   console.log(`Admin email: ${admin.email}`);
   console.log(`Leader email: ${leader.email}`);
   console.log(`Technician email: ${technician.email}`);
+  console.log(`Finance email: ${finance.email}`);
   console.log("Passwords are from SEED_*_PASSWORD environment variables");
 };
 
